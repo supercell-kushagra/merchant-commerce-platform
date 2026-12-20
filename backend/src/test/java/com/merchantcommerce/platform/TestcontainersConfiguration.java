@@ -10,19 +10,31 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * Real PostgreSQL and Kafka for integration tests. Image versions are pinned to match
  * infrastructure/compose.local.yaml so tests run against the same versions as local development.
+ *
+ * <p>The containers are static: one PostgreSQL and one Kafka per test JVM, shared by every Spring
+ * test context (MockMvc tests and real-server tests need different contexts). Starting a fresh pair
+ * per context was slower and, in CI, a second Kafka container hung during start-up.
+ * {@code destroyMethod = ""} stops the first context that closes from stopping containers another
+ * context still uses; Testcontainers removes them when the JVM exits.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
-    @Bean
+    static final KafkaContainer KAFKA =
+            new KafkaContainer(DockerImageName.parse("apache/kafka-native:4.1.1"));
+
+    static final PostgreSQLContainer POSTGRES =
+            new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
+
+    @Bean(destroyMethod = "")
     @ServiceConnection
     KafkaContainer kafkaContainer() {
-        return new KafkaContainer(DockerImageName.parse("apache/kafka-native:4.1.1"));
+        return KAFKA;
     }
 
-    @Bean
+    @Bean(destroyMethod = "")
     @ServiceConnection
     PostgreSQLContainer postgresContainer() {
-        return new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
+        return POSTGRES;
     }
 }
