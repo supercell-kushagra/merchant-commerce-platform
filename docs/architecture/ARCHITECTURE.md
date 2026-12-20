@@ -207,8 +207,19 @@ Every PRD acceptance criterion maps to at least one automated test.
 ## 11. Deployment
 
 - **Local:** Docker Compose runs PostgreSQL and Kafka; the app runs from the IDE or Maven.
-- **Production (demo):** one small Linux VM running Docker Compose: the app container, PostgreSQL, single-node Kafka (KRaft), and Caddy serving the SPA, proxying `/api`, and handling HTTPS.
-- **CI/CD:** GitHub Actions runs tests on every push, builds the image, and deploys to the VM over SSH.
+- **Production (demo):** one small ARM (aarch64) Linux VM running Docker Compose, shared with other demo projects:
+
+  ```
+  Internet ──443──▶ edge Caddy (HTTPS, one block per hostname)       /srv/edge
+                        │  "edge" Docker network
+                        ▼
+                    web: Caddy + built SPA ──/api──▶ backend ──▶ PostgreSQL
+                                                         └──────▶ Kafka (KRaft)
+                    └──────────── "internal" network, project-only ─────────┘   /srv/merchant-commerce
+  ```
+
+  Only the edge Caddy publishes host ports (80/443); everything else is reachable only on Docker networks, because Docker's published ports bypass the host firewall. HTTPS ends at the edge; the web container trusts its `X-Forwarded-*` headers so the backend knows the original request was HTTPS (secure cookies). Every container has a memory limit; the JVM sizes its heap from it.
+- **CI/CD:** GitHub Actions runs tests on every push. On `main`, it then builds ARM images natively on an ARM runner, pushes them to GitHub Container Registry tagged with the commit SHA, copies the compose file to the server over SSH, runs `deploy.sh <sha>` there (pull, restart) and smoke-tests `/actuator/health` over HTTPS. Rollback = `deploy.sh <older-sha>` on the server. Runbook: [DEPLOYMENT.md](../operations/DEPLOYMENT.md).
 - **Payment provider:** a built-in simulator adapter behind the `PaymentGateway` port, with an admin-visible control panel to trigger timeouts, late captures and duplicate callbacks. A real provider can be added behind the same port later.
 
 ---

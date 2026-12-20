@@ -1,0 +1,29 @@
+# The shared "edge" reverse proxy for every project on the server. Set up once, by hand, in /srv/edge.
+# It is the only container that publishes ports (80/443). It obtains and renews HTTPS certificates
+# automatically and forwards each hostname to one project's web container over the "edge" network.
+name: edge
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates live here; losing them only means Caddy requests new ones.
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 128m
+    networks: [edge]
+
+volumes:
+  caddy-data:
+  caddy-config:
+
+networks:
+  edge:
+    name: edge

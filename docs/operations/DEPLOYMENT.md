@@ -1,0 +1,103 @@
+# Deployment runbook
+
+How the demo environment is built, deployed, checked and rolled back. Architecture background: section 11 of [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
+
+## What runs where
+
+| Where | What | Managed by |
+|---|---|---|
+| `/srv/edge` on the server | Shared Caddy reverse proxy (ports 80/443, HTTPS certificates) | By hand, rarely changes |
+| `/srv/merchant-commerce` | `compose.yaml`, `deploy.sh`, `.env` (secrets), `release.env` (current version) | Deploy job (except `.env`) |
+| GitHub Container Registry | `merchant-commerce-backend` and `merchant-commerce-web` images, tagged with the Git commit SHA | `images` CI job |
+
+Server prerequisites: Ubuntu with Docker Engine and the Compose plugin, a non-root `deploy` user in the `docker` group, SSH key login only, and a firewall that allows only 22, 80 and 443.
+
+## One-time setup
+
+Replace `SERVER_IP` with the server's address. With `sslip.io`, `marketplace.<ip-with-dashes>.sslip.io` resolves to that IP, so HTTPS works before a real domain exists.
+
+### 1. Server folders and secrets (on the server, as `deploy`)
+
+```bash
+sudo mkdir -p /srv/edge /srv/merchant-commerce
+sudo chown deploy:deploy /srv/edge /srv/merchant-commerce
+
+# Application secrets. Generate a strong database password; choose the admin email and password.
+cat > /srv/merchant-commerce/.env <<EOF
+DB_PASSWORD=$(openssl rand -hex 24)
+BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+BOOTSTRAP_ADMIN_PASSWORD=choose-a-long-password
+EOF
+chmod 600 /srv/merchant-commerce/.env
+nano /srv/merchant-commerce/.env    # set the admin email and password
+```
+
+### 2. Edge proxy (from a local clone of this repository)
+
+```bash
+scp infrastructure/edge/compose.yaml infrastructure/edge/Caddyfile deploy@SERVER_IP:/srv/edge/
+ssh deploy@SERVER_IP 'echo "MARKETPLACE_HOST=marketplace.SERVER-IP-WITH-DASHES.sslip.io" > /srv/edge/.env && cd /srv/edge && docker compose up -d'
+```
+
+Until the first deployment, the hostname returns 502: Caddy is running but the web container does not exist yet.
+
+### 3. A dedicated deploy key for GitHub Actions (on your computer)
+
+The CI key is separate from your personal key, has no passphrase (CI cannot type one), and can be revoked on its own.
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "github-actions-deploy" -f ~/.ssh/merchant-commerce-deploy
+ssh-copy-id -i ~/.ssh/merchant-commerce-deploy.pub deploy@SERVER_IP
+ssh-keyscan -t ed25519 SERVER_IP > /tmp/known_hosts_entry   # pins the server's identity for CI
+```
+
+### 4. GitHub settings (repository → Settings → Environments → `production`)
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `DEPLOY_HOST` | the server IP |
+| Secret | `DEPLOY_SSH_KEY` | contents of `~/.ssh/merchant-commerce-deploy` (the private key) |
+| Secret | `DEPLOY_KNOWN_HOSTS` | contents of `/tmp/known_hosts_entry` |
+| Variable | `PUBLIC_HOST` | the hostname, e.g. `marketplace.SERVER-IP-WITH-DASHES.sslip.io` |
+
+With the GitHub CLI: `gh secret set DEPLOY_SSH_KEY --env production < ~/.ssh/merchant-commerce-deploy` (and likewise for the others; `gh variable set PUBLIC_HOST --env production --body ...`). Then delete the local private key copy if you like: CI has it, and a new one can be generated any time.
+
+## Normal deployment
+
+Push to `main`. CI runs the tests, then:
+
+1. `images`: builds both images on an ARM runner and pushes them as `:<commit-sha>`.
+2. `deploy`: copies `compose.prod.yaml` and `deploy.sh` to the server, logs the server in to the registry with the job's short-lived token, runs `deploy.sh <commit-sha>`, logs out, and checks `https://PUBLIC_HOST/actuator/health`.
+
+Database migrations run automatically when the backend starts (Flyway). A migration that fails stops the new backend from starting, and the health check fails the deploy.
+
+## Checks and logs (on the server)
+
+```bash
+cd /srv/merchant-commerce
+docker compose --env-file .env --env-file release.env ps
+docker compose --env-file .env --env-file release.env logs -f backend
+cat release.env                      # which commit is live
+docker stats --no-stream             # memory per container
+```
+
+## Rollback
+
+Pick an earlier commit SHA from GitHub (its images are already in the registry):
+
+```bash
+cd /srv/merchant-commerce
+echo "$GITHUB_TOKEN_WITH_READ_PACKAGES" | docker login ghcr.io -u <github-user> --password-stdin   # only needed while images are private
+./deploy.sh <older-commit-sha>
+docker logout ghcr.io
+```
+
+Rollback restores code, not data: a migration that already ran stays applied. Migrations must therefore stay backward compatible with the previous release (add columns first, remove them in a later release).
+
+## Switching to a real domain
+
+1. At the domain registrar, add DNS `A` records for `@` and `*` pointing to the server IP.
+2. On the server: change `MARKETPLACE_HOST` in `/srv/edge/.env`, then `cd /srv/edge && docker compose up -d --force-recreate`.
+3. In GitHub, change the `PUBLIC_HOST` variable.
+
+Caddy requests the new certificate automatically.

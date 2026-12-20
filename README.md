@@ -52,6 +52,10 @@ cd backend && ./mvnw verify      # unit, integration (Testcontainers) and archit
 cd frontend && npm run lint && npm run build
 ```
 
+## Deployment
+
+Every push to `main` that passes CI is built into ARM container images and deployed to a single server running Docker Compose behind Caddy (automatic HTTPS). See [the deployment runbook](docs/operations/DEPLOYMENT.md) and section 11 of [the architecture](docs/architecture/ARCHITECTURE.md).
+
 ## Repository layout
 
 ```

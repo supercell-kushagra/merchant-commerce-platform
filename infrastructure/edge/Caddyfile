@@ -1,0 +1,13 @@
+# One block per project. Hostnames come from /srv/edge/.env, so switching to a real domain
+# means editing .env and restarting this container: no code change.
+
+{$MARKETPLACE_HOST} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+	}
+	reverse_proxy merchant-commerce-web:80
+}

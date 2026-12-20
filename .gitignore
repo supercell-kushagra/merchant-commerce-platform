@@ -13,3 +13,7 @@
 # Internal review notes; keep these directories and their contents private
 /docs/internal-review-notes/
 /docs/reviews/internal/
+
+# Environment files holding real secrets (examples end in .example and are committed)
+.env
+release.env
