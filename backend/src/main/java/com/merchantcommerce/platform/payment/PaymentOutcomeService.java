@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.random.RandomGenerator;
+import java.util.concurrent.ThreadLocalRandom;
 
 import com.merchantcommerce.platform.order.api.OrderPayments;
 import com.merchantcommerce.platform.refund.api.RefundObligations;
@@ -41,7 +41,6 @@ class PaymentOutcomeService {
     private final Clock clock;
     private final Duration reconcileBase;
     private final Duration reconcileCap;
-    private final RandomGenerator random = RandomGenerator.getDefault();
 
     PaymentOutcomeService(JdbcClient jdbc, OrderPayments orders, RefundObligations refunds, Clock clock,
                           @Value("${app.payments.reconcile-backoff-base:PT10S}") Duration reconcileBase,
@@ -152,7 +151,7 @@ class PaymentOutcomeService {
                     WHERE id = :id
                     """)
                 .param("now", Timestamp.from(now))
-                .param("next", Timestamp.from(now.plus(Backoff.next(0, reconcileBase, reconcileCap, random))))
+                .param("next", Timestamp.from(now.plus(Backoff.next(0, reconcileBase, reconcileCap, ThreadLocalRandom.current()))))
                 .param("id", attemptId)
                 .update();
             orders.attemptUnknown(attempt.orderId(), attemptId);
@@ -167,7 +166,7 @@ class PaymentOutcomeService {
                     .param("id", attemptId).query(Integer.class).single() + 1;
             jdbc.sql("UPDATE payment_attempt SET reconcile_count = :tries, next_reconcile_at = :next WHERE id = :id")
                 .param("tries", tries)
-                .param("next", Timestamp.from(clock.instant().plus(Backoff.next(tries, reconcileBase, reconcileCap, random))))
+                .param("next", Timestamp.from(clock.instant().plus(Backoff.next(tries, reconcileBase, reconcileCap, ThreadLocalRandom.current()))))
                 .param("id", attemptId)
                 .update();
         });

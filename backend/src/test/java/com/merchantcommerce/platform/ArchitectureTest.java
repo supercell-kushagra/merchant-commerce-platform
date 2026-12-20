@@ -70,6 +70,17 @@ class ArchitectureTest {
             .that().resideInAPackage("com.merchantcommerce.platform.order..")
             .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.payment..");
 
+    /**
+     * The production image runs on a JRE without the jdk.random module, so these calls fail at
+     * start-up there while working in tests (which run on the full JDK). Use ThreadLocalRandom.
+     */
+    @ArchTest
+    static final ArchRule noRandomGeneratorFactoriesMissingFromTheProductionJre = noClasses()
+            .should().callMethod(java.util.random.RandomGenerator.class, "getDefault")
+            .orShould().callMethod(java.util.random.RandomGenerator.class, "of", String.class)
+            .orShould().callMethod(java.util.random.RandomGeneratorFactory.class, "of", String.class)
+            .as("No RandomGenerator.getDefault()/of(): jdk.random is not in the production JRE");
+
     /** Code outside a module may use its {@code api} package, never its internals. */
     private static ArchRule onlyApiOf(String module) {
         String root = "com.merchantcommerce.platform." + module;
