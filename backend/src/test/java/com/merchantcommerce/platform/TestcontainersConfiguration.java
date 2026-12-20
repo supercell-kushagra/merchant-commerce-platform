@@ -8,8 +8,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Real PostgreSQL and Kafka for integration tests. Image versions are pinned to match
- * infrastructure/compose.local.yaml so tests run against the same versions as local development.
+ * Real PostgreSQL and Kafka for integration tests. Images and versions match
+ * infrastructure/compose.local.yaml and compose.prod.yaml, so tests run what production runs.
+ * (The GraalVM-native Kafka image starts faster but hung once and segfaulted once on CI runners.)
  *
  * <p>The containers are static: one PostgreSQL and one Kafka per test JVM, shared by every Spring
  * test context (MockMvc tests and real-server tests need different contexts). Starting a fresh pair
@@ -21,7 +22,7 @@ import org.testcontainers.utility.DockerImageName;
 public class TestcontainersConfiguration {
 
     static final KafkaContainer KAFKA =
-            new KafkaContainer(DockerImageName.parse("apache/kafka-native:4.1.1"));
+            new KafkaContainer(DockerImageName.parse("apache/kafka:4.1.1"));
 
     static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
