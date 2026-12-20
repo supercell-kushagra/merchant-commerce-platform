@@ -1,16 +1,9 @@
 package com.merchantcommerce.platform.checkout;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,6 +15,7 @@ import com.merchantcommerce.platform.catalog.api.ProductCatalog;
 import com.merchantcommerce.platform.catalog.api.ProductSnapshot;
 import com.merchantcommerce.platform.checkout.CheckoutRejectedException.PriceChange;
 import com.merchantcommerce.platform.checkout.CheckoutRejectedException.Reason;
+import com.merchantcommerce.platform.checkout.IdempotencyKeys.Scope;
 import com.merchantcommerce.platform.inventory.api.InsufficientStockException;
 import com.merchantcommerce.platform.inventory.api.StockLedger;
 import com.merchantcommerce.platform.order.api.NewOrderLine;
@@ -29,7 +23,6 @@ import com.merchantcommerce.platform.order.api.OrderPlacement;
 import com.merchantcommerce.platform.order.api.OrderSummary;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,7 +44,7 @@ class CheckoutService {
     record Result(OrderSummary order, boolean replayed) {
     }
 
-    private final JdbcClient jdbc;
+    private final IdempotencyKeys keys;
     private final ProductCatalog catalog;
     private final StockLedger stock;
     private final OrderPlacement orders;
@@ -59,10 +52,10 @@ class CheckoutService {
     private final Clock clock;
     private final Duration paymentWindow;
 
-    CheckoutService(JdbcClient jdbc, ProductCatalog catalog, StockLedger stock, OrderPlacement orders,
+    CheckoutService(IdempotencyKeys keys, ProductCatalog catalog, StockLedger stock, OrderPlacement orders,
                     CustomerCart cart, Clock clock,
                     @Value("${app.checkout.payment-window:PT15M}") Duration paymentWindow) {
-        this.jdbc = jdbc;
+        this.keys = keys;
         this.catalog = catalog;
         this.stock = stock;
         this.orders = orders;
@@ -80,7 +73,7 @@ class CheckoutService {
         // 1. Claim the key. If another request with the same key is still running, PostgreSQL makes this
         //    INSERT wait until that transaction finishes. Then: it committed -> we replay its result; it
         //    rolled back -> the key is free again and we proceed.
-        Optional<UUID> earlierOrder = claimKey(customerUserId, idempotencyKey, requestHash, orderId, now);
+        Optional<UUID> earlierOrder = keys.claim(Scope.CHECKOUT, customerUserId, idempotencyKey, requestHash, orderId, now);
         if (earlierOrder.isPresent()) {
             return new Result(orders.summaryOf(earlierOrder.get(), customerUserId), true);
         }
@@ -132,52 +125,11 @@ class CheckoutService {
         return new Result(order, false);
     }
 
-    /** @return the earlier order if this key was already used with the same request */
-    private Optional<UUID> claimKey(UUID customerUserId, String key, String requestHash, UUID orderId, Instant now) {
-        int inserted = jdbc.sql("""
-                INSERT INTO checkout_idempotency_key (customer_user_id, idempotency_key, request_hash, customer_order_id, created_at)
-                VALUES (:user, :key, :hash, :orderId, :now)
-                ON CONFLICT (customer_user_id, idempotency_key) DO NOTHING
-                """)
-            .param("user", customerUserId).param("key", key).param("hash", requestHash)
-            .param("orderId", orderId).param("now", Timestamp.from(now))
-            .update();
-        if (inserted == 1) {
-            return Optional.empty();
-        }
-        record Earlier(String hash, UUID orderId) {
-        }
-        Earlier earlier = jdbc.sql("""
-                SELECT request_hash, customer_order_id FROM checkout_idempotency_key
-                WHERE customer_user_id = :user AND idempotency_key = :key
-                """)
-            .param("user", customerUserId).param("key", key)
-            .query((rs, i) -> new Earlier(rs.getString("request_hash"), rs.getObject("customer_order_id", UUID.class)))
-            .single();
-        if (!earlier.hash().equals(requestHash)) {
-            throw new IdempotencyKeyReusedException();
-        }
-        return Optional.of(earlier.orderId());
-    }
-
     /** Same lines in any order give the same fingerprint. */
     static String hash(List<RequestedLine> lines) {
-        String canonical = lines.stream()
+        return IdempotencyKeys.sha256(lines.stream()
                 .sorted(Comparator.comparing(RequestedLine::productId))
                 .map(l -> l.productId() + ":" + l.quantity() + ":" + l.displayedUnitPricePaise())
-                .collect(Collectors.joining(","));
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is always available", e);
-        }
-    }
-
-    /** Same key, different request: rejected, never silently treated as a new checkout (PRD AC12). */
-    static class IdempotencyKeyReusedException extends RuntimeException {
-        IdempotencyKeyReusedException() {
-            super("This Idempotency-Key was already used for a different checkout request");
-        }
+                .collect(Collectors.joining(",")));
     }
 }

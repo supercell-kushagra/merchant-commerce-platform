@@ -45,6 +45,18 @@ npm run dev
 
 The Vite dev server proxies `/api` to the backend, so the browser sees a single origin, as in production.
 
+## Demo payments
+
+No real money moves. A built-in payment simulator plays the payment provider and calls the app back with signed webhooks. The card number picks how the simulated provider behaves:
+
+| Card number | What happens |
+|---|---|
+| `4242 4242 4242 4242` | Payment succeeds |
+| `4000 0000 0000 0002` | Declined; the stock is released and the customer can retry for 15 minutes |
+| `4000 0000 0000 0119` | The provider times out after charging: the payment is UNKNOWN until reconciliation finds the capture |
+| `4000 0000 0000 0259` | Succeeds, but the webhook is delivered twice and then followed by a stray failure |
+| `4000 0000 0000 9995` | The provider never answers: UNKNOWN, reconciled with backoff, escalated to admins after 30 minutes |
+
 ## Tests
 
 ```bash

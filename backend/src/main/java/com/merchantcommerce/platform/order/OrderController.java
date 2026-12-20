@@ -27,9 +27,11 @@ class OrderController {
         this.orders = orders;
     }
 
-    record SummaryResponse(String id, String status, long totalPaise, Instant createdAt, Instant expiresAt) {
+    record SummaryResponse(String id, String status, String paymentStatus, long totalPaise, Instant createdAt,
+                           Instant expiresAt) {
         static SummaryResponse of(OrderSummary s) {
-            return new SummaryResponse(s.id().toString(), s.status(), s.totalPaise(), s.createdAt(), s.expiresAt());
+            return new SummaryResponse(s.id().toString(), s.status(), s.paymentStatus(), s.totalPaise(), s.createdAt(),
+                    s.expiresAt());
         }
     }
 
@@ -40,17 +42,18 @@ class OrderController {
     }
 
     record MerchantOrderResponse(String id, String merchantId, String merchantName, String status, long subtotalPaise,
-                                 List<LineResponse> lines) {
+                                 Instant decisionDeadline, List<LineResponse> lines) {
         static MerchantOrderResponse of(MerchantOrderView m) {
             return new MerchantOrderResponse(m.id().toString(), m.merchantId().toString(), m.merchantName(), m.status(),
-                    m.subtotalPaise(), m.lines().stream().map(LineResponse::of).toList());
+                    m.subtotalPaise(), m.decisionDeadline(), m.lines().stream().map(LineResponse::of).toList());
         }
     }
 
-    record OrderResponse(String id, String status, long totalPaise, Instant createdAt, Instant expiresAt,
-                         List<MerchantOrderResponse> merchantOrders) {
+    record OrderResponse(String id, String status, String paymentStatus, long totalPaise, Instant createdAt,
+                         Instant expiresAt, List<MerchantOrderResponse> merchantOrders) {
         static OrderResponse of(OrderView v) {
-            return new OrderResponse(v.summary().id().toString(), v.summary().status(), v.summary().totalPaise(),
+            return new OrderResponse(v.summary().id().toString(), v.summary().status(), v.summary().paymentStatus(),
+                    v.summary().totalPaise(),
                     v.summary().createdAt(), v.summary().expiresAt(),
                     v.merchantOrders().stream().map(MerchantOrderResponse::of).toList());
         }

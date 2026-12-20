@@ -1,18 +1,44 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, ApiError } from '../api/client'
 import { formatPaise } from '../lib/money'
 
-type OrderSummary = { id: string; status: string; totalPaise: number; createdAt: string; expiresAt: string }
+type OrderSummary = {
+  id: string
+  status: string
+  paymentStatus: string | null
+  totalPaise: number
+  createdAt: string
+  expiresAt: string | null
+}
 type OrderLine = { productId: string; productName: string; unitPricePaise: number; quantity: number; lineTotalPaise: number }
-type MerchantOrder = { id: string; merchantId: string; merchantName: string; status: string; subtotalPaise: number; lines: OrderLine[] }
+type MerchantOrder = {
+  id: string
+  merchantId: string
+  merchantName: string
+  status: string
+  subtotalPaise: number
+  decisionDeadline: string | null
+  lines: OrderLine[]
+}
 type Order = OrderSummary & { merchantOrders: MerchantOrder[] }
 
 const STATUS_LABEL: Record<string, string> = {
   PENDING_PAYMENT: 'Awaiting payment',
+  PROCESSING: 'Paid',
   EXPIRED: 'Expired',
   UNFUNDED: 'Waiting for payment',
+  PENDING_DECISION: 'Waiting for the seller to accept',
 }
+
+/** Simulator test cards (see backend paymentsim/Scenario.java). Never real card numbers. */
+const TEST_CARDS = [
+  { number: '4242424242424242', label: 'Succeeds' },
+  { number: '4000000000000002', label: 'Declined' },
+  { number: '4000000000000119', label: 'Provider times out (payment actually went through)' },
+  { number: '4000000000000259', label: 'Succeeds, webhook sent twice + a stray failure' },
+  { number: '4000000000009995', label: 'Provider never answers' },
+]
 
 function label(status: string): string {
   return STATUS_LABEL[status] ?? status
@@ -49,15 +75,35 @@ export function OrderDetailPage() {
   const [order, setOrder] = useState<Order | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const load = useCallback(
+    () =>
+      api<Order>(`/api/orders/${orderId}`)
+        .then((o) => {
+          setOrder(o)
+          setError(null)
+        })
+        .catch((err: unknown) => setError(err instanceof ApiError && err.status === 404 ? 'Order not found.' : 'Could not load the order.')),
+    [orderId],
+  )
+
   useEffect(() => {
-    api<Order>(`/api/orders/${orderId}`)
-      .then(setOrder)
-      .catch((err: unknown) => setError(err instanceof ApiError && err.status === 404 ? 'Order not found.' : 'Could not load the order.'))
-  }, [orderId])
+    void load()
+  }, [load])
+
+  // While the provider is working, check again every 2 seconds; the outcome arrives by webhook on the server.
+  const waiting = order?.paymentStatus === 'IN_PROGRESS'
+  useEffect(() => {
+    if (!waiting) {
+      return
+    }
+    const timer = setInterval(() => void load(), 2000)
+    return () => clearInterval(timer)
+  }, [waiting, load])
 
   if (!order) {
     return <p className="mt-16 text-center text-slate-500">{error ?? 'Loading…'}</p>
   }
+  const canPay = order.status === 'PENDING_PAYMENT' && (order.paymentStatus === null || order.paymentStatus === 'FAILED')
   return (
     <div className="mx-auto mt-8 max-w-3xl space-y-4">
       <div>
@@ -65,22 +111,16 @@ export function OrderDetailPage() {
         <h1 className="mt-1 text-2xl font-semibold">Order {order.id.slice(0, 8)}</h1>
         <p className="text-slate-600">{label(order.status)} · {formatPaise(order.totalPaise)}</p>
       </div>
-      {order.status === 'PENDING_PAYMENT' && (
-        <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Your items are reserved until {new Date(order.expiresAt).toLocaleTimeString('en-IN')}. Payment arrives in the
-          next release of this demo; until then the reservation is released automatically when the time runs out.
-        </p>
-      )}
-      {order.status === 'EXPIRED' && (
-        <p className="rounded border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-700">
-          No payment was made in time, so the reserved items went back on sale.
-        </p>
-      )}
+      <PaymentStatus order={order} />
+      {canPay && <PayForm orderId={order.id} retry={order.paymentStatus === 'FAILED'} onDone={() => void load()} />}
       {order.merchantOrders.map((mo) => (
         <section key={mo.id} className="rounded-lg border border-slate-200 bg-white">
           <h2 className="flex justify-between border-b border-slate-200 px-4 py-2 text-sm">
             <span className="font-medium">{mo.merchantName}</span>
-            <span className="text-slate-500">{label(mo.status)}</span>
+            <span className="text-slate-500">
+              {label(mo.status)}
+              {mo.decisionDeadline && ` (by ${new Date(mo.decisionDeadline).toLocaleString('en-IN')})`}
+            </span>
           </h2>
           <ul className="divide-y divide-slate-200">
             {mo.lines.map((line) => (
@@ -94,5 +134,91 @@ export function OrderDetailPage() {
         </section>
       ))}
     </div>
+  )
+}
+
+function Notice({ tone, children }: { tone: 'amber' | 'slate' | 'red' | 'green'; children: React.ReactNode }) {
+  const styles = {
+    amber: 'border-amber-200 bg-amber-50 text-amber-900',
+    slate: 'border-slate-200 bg-slate-100 text-slate-700',
+    red: 'border-red-200 bg-red-50 text-red-800',
+    green: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+  }
+  return <p className={`rounded border px-3 py-2 text-sm ${styles[tone]}`}>{children}</p>
+}
+
+function PaymentStatus({ order }: { order: Order }) {
+  const until = order.expiresAt ? new Date(order.expiresAt).toLocaleTimeString('en-IN') : null
+  if (order.status === 'EXPIRED') {
+    return <Notice tone="slate">No payment was completed in time, so the reserved items went back on sale. Please check out again.</Notice>
+  }
+  if (order.status === 'PROCESSING') {
+    return <Notice tone="green">Payment received. Each seller now accepts or rejects their part of the order.</Notice>
+  }
+  switch (order.paymentStatus) {
+    case 'IN_PROGRESS':
+      return <Notice tone="amber">Processing your payment…</Notice>
+    case 'UNKNOWN':
+      return (
+        <Notice tone="amber">
+          We haven't heard back from the payment provider yet. Your items stay reserved and we'll keep checking. You won't be
+          charged twice.
+        </Notice>
+      )
+    case 'FAILED':
+      return <Notice tone="red">The payment failed. Your items were released; you can try again until {until}, if they're still in stock.</Notice>
+    default:
+      return <Notice tone="amber">Your items are reserved until {until}. Pay before then to keep them.</Notice>
+  }
+}
+
+/** One Idempotency-Key per payment intent: a retry after a network error resends the same key, so it can't pay twice. */
+function PayForm({ orderId, retry, onDone }: { orderId: string; retry: boolean; onDone: () => void }) {
+  const [card, setCard] = useState(TEST_CARDS[0].number)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const key = useRef(crypto.randomUUID())
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await api(`/api/orders/${orderId}/payment-attempts`, {
+        method: 'POST',
+        body: { cardNumber: card },
+        headers: { 'Idempotency-Key': key.current },
+      })
+      key.current = crypto.randomUUID()
+      onDone()
+    } catch (err) {
+      if (err instanceof ApiError && err.status !== 0 && err.status < 500) {
+        key.current = crypto.randomUUID()
+        setError(err.message)
+        onDone()
+      } else {
+        setError('Network problem. Trying again is safe: you will not be charged twice.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+      <h2 className="font-medium">{retry ? 'Try paying again' : 'Pay'}</h2>
+      <p className="text-sm text-slate-500">
+        Demo payments: no real money moves. Pick a simulator test card to see how each situation is handled.
+      </p>
+      <select value={card} onChange={(e) => setCard(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-2 font-mono text-sm" aria-label="Test card">
+        {TEST_CARDS.map((c) => (
+          <option key={c.number} value={c.number}>{c.number.replace(/(\d{4})(?=\d)/g, '$1 ')} · {c.label}</option>
+        ))}
+      </select>
+      {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
+      <button disabled={busy} className="rounded bg-slate-900 px-5 py-2 text-white disabled:opacity-50">
+        {busy ? 'Paying…' : 'Pay now'}
+      </button>
+    </form>
   )
 }

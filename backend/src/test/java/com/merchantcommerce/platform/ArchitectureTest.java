@@ -51,6 +51,25 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule otherModulesOnlyUseTheCheckoutApiPackage = onlyApiOf("checkout");
 
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseThePaymentApiPackage = onlyApiOf("payment");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheRefundApiPackage = onlyApiOf("refund");
+
+    /** The simulator plays an external provider: nothing may call it except through the PaymentGateway port. */
+    @ArchTest
+    static final ArchRule nothingDependsOnThePaymentSimulator = noClasses()
+            .that().resideOutsideOfPackage("com.merchantcommerce.platform.paymentsim..")
+            .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.paymentsim..")
+            .as("Only the PaymentGateway port reaches the simulator");
+
+    /** ARCHITECTURE §4: order never calls payment; payment tells order about attempts. */
+    @ArchTest
+    static final ArchRule orderDoesNotDependOnPayment = noClasses()
+            .that().resideInAPackage("com.merchantcommerce.platform.order..")
+            .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.payment..");
+
     /** Code outside a module may use its {@code api} package, never its internals. */
     private static ArchRule onlyApiOf(String module) {
         String root = "com.merchantcommerce.platform." + module;

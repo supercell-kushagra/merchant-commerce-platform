@@ -1,0 +1,22 @@
+package com.merchantcommerce.platform.payment;
+
+import java.time.Duration;
+import java.util.random.RandomGenerator;
+
+/**
+ * Exponential backoff with jitter for reconciliation: base × 2^tries, capped, then a random point in
+ * the upper half ("equal jitter"). Doubling stops us hammering a provider that is struggling; jitter
+ * stops many UNKNOWN attempts from all retrying in the same second after an outage.
+ */
+final class Backoff {
+
+    private Backoff() {
+    }
+
+    static Duration next(int tries, Duration base, Duration cap, RandomGenerator random) {
+        long exponential = base.toMillis() << Math.min(tries, 20);
+        long capped = Math.min(cap.toMillis(), exponential);
+        long half = capped / 2;
+        return Duration.ofMillis(half + random.nextLong(half + 1));
+    }
+}

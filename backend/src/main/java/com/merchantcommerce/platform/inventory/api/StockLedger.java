@@ -4,7 +4,15 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
 
-/** What other modules may do with stock. Reservation operations arrive with checkout. */
+/**
+ * What other modules may do with stock. Every method that changes stock must run inside the
+ * caller's transaction ({@code Propagation.MANDATORY}), so stock and the business state that caused
+ * the change always commit together.
+ *
+ * <p>A reservation belongs to one customer order and, once payment starts, to one payment attempt
+ * (ARCHITECTURE D11). At most one reservation per order is ACTIVE at a time. It ends exactly once:
+ * CONSUMED (funding capture) or RELEASED (expiry, definitive failure, non-funding capture).
+ */
 public interface StockLedger {
 
     /**
@@ -17,8 +25,7 @@ public interface StockLedger {
     Map<UUID, StockLevel> levels(Collection<UUID> productIds);
 
     /**
-     * Reserves every quantity for one customer order, or nothing at all. Must run inside the caller's
-     * transaction (checkout), so the reservation and the order commit together.
+     * Checkout: reserves every quantity for one customer order, or nothing at all.
      *
      * @param quantities product ID → quantity (> 0)
      * @throws InsufficientStockException listing every product that is short; nothing is reserved
@@ -26,8 +33,26 @@ public interface StockLedger {
     void reserve(UUID customerOrderId, Map<UUID, Integer> quantities);
 
     /**
-     * Gives the order's reserved stock back. Exactly once: if the reservation was already released
-     * (or consumed), this does nothing and returns false. Must run inside the caller's transaction.
+     * Payment retry: a brand-new all-or-nothing reservation for the order, owned by the new attempt.
+     * Released reservations are never reused (PRD rule 6).
+     *
+     * @throws InsufficientStockException listing every product that is short; nothing is reserved
      */
+    void reserveForAttempt(UUID customerOrderId, UUID paymentAttemptId, Map<UUID, Integer> quantities);
+
+    /**
+     * First payment attempt: the checkout's reservation now backs this attempt.
+     *
+     * @return false if the order has no unassigned ACTIVE reservation
+     */
+    boolean assignToAttempt(UUID customerOrderId, UUID paymentAttemptId);
+
+    /** Funding capture: on_hand and reserved both decrease (PRD AC4). Exactly once; false if not ACTIVE. */
+    boolean consumeForAttempt(UUID paymentAttemptId);
+
+    /** Definitive failure or non-funding capture: gives the attempt's stock back. Exactly once; false if not ACTIVE. */
+    boolean releaseForAttempt(UUID paymentAttemptId);
+
+    /** Expiry: gives back the order's ACTIVE reservation, whichever it is. Exactly once; false if none. */
     boolean release(UUID customerOrderId);
 }

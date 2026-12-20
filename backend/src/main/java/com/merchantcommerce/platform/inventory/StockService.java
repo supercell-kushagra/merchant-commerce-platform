@@ -1,6 +1,7 @@
 package com.merchantcommerce.platform.inventory;
 
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -68,19 +69,29 @@ class StockService implements StockLedger {
         return stock.level();
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reserve(UUID customerOrderId, Map<UUID, Integer> quantities) {
+        reserveAll(customerOrderId, null, quantities);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reserveForAttempt(UUID customerOrderId, UUID paymentAttemptId, Map<UUID, Integer> quantities) {
+        reserveAll(customerOrderId, paymentAttemptId, quantities);
+    }
+
     /**
-     * All-or-nothing reservation (PRD AC2, AC3).
+     * All-or-nothing reservation (PRD AC2, AC3, AC5).
      *
-     * <p>Rows are locked one by one in ascending product ID order. Every checkout uses the same order,
-     * so two checkouts that share products can never wait for each other in a circle (deadlock):
-     * whoever gets the lowest shared product first, goes first.
+     * <p>Rows are locked one by one in ascending product ID order. Every checkout and retry uses the
+     * same order, so two of them that share products can never wait for each other in a circle
+     * (deadlock): whoever gets the lowest shared product first, goes first.
      *
      * <p>If any product is short, the exception propagates and the caller's whole transaction rolls
      * back, so locks are released and no partial reservation is left behind.
      */
-    @Override
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void reserve(UUID customerOrderId, Map<UUID, Integer> quantities) {
+    private void reserveAll(UUID customerOrderId, UUID paymentAttemptId, Map<UUID, Integer> quantities) {
         Map<UUID, Integer> inLockOrder = new TreeMap<>(quantities);
         List<Stock> locked = new ArrayList<>();
         List<UUID> shortages = new ArrayList<>();
@@ -104,10 +115,11 @@ class StockService implements StockLedger {
 
         UUID reservationId = UUID.randomUUID();
         jdbc.sql("""
-                INSERT INTO inventory_reservation (id, customer_order_id, status, created_at)
-                VALUES (:id, :orderId, 'ACTIVE', :now)
+                INSERT INTO inventory_reservation (id, customer_order_id, payment_attempt_id, status, created_at)
+                VALUES (:id, :orderId, :attemptId, 'ACTIVE', :now)
                 """)
-            .param("id", reservationId).param("orderId", customerOrderId).param("now", Timestamp.from(now))
+            .param("id", reservationId).param("orderId", customerOrderId)
+            .param("attemptId", paymentAttemptId, Types.OTHER).param("now", Timestamp.from(now))
             .update();
         for (Map.Entry<UUID, Integer> entry : inLockOrder.entrySet()) {
             jdbc.sql("INSERT INTO inventory_reservation_line (reservation_id, product_id, quantity) VALUES (:r, :p, :q)")
@@ -117,6 +129,33 @@ class StockService implements StockLedger {
         }
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean assignToAttempt(UUID customerOrderId, UUID paymentAttemptId) {
+        return jdbc.sql("""
+                UPDATE inventory_reservation SET payment_attempt_id = :attemptId
+                WHERE customer_order_id = :orderId AND status = 'ACTIVE' AND payment_attempt_id IS NULL
+                """)
+            .param("attemptId", paymentAttemptId).param("orderId", customerOrderId)
+            .update() == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean consumeForAttempt(UUID paymentAttemptId) {
+        return lockActive("payment_attempt_id", paymentAttemptId)
+                .map(id -> close(id, "CONSUMED", "Sold, payment attempt " + paymentAttemptId))
+                .orElse(false);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean releaseForAttempt(UUID paymentAttemptId) {
+        return lockActive("payment_attempt_id", paymentAttemptId)
+                .map(id -> close(id, "RELEASED", "Released, payment attempt " + paymentAttemptId))
+                .orElse(false);
+    }
+
     /**
      * Exactly-once release (PRD AC6). The reservation row is locked first; a second caller (a retried
      * job, a second server) waits, then sees it is no longer ACTIVE and does nothing.
@@ -124,17 +163,20 @@ class StockService implements StockLedger {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean release(UUID customerOrderId) {
-        Optional<UUID> activeReservation = jdbc.sql("""
-                SELECT id FROM inventory_reservation
-                WHERE customer_order_id = :orderId AND status = 'ACTIVE'
-                FOR UPDATE
-                """)
-            .param("orderId", customerOrderId)
+        return lockActive("customer_order_id", customerOrderId)
+                .map(id -> close(id, "RELEASED", "Released for order " + customerOrderId))
+                .orElse(false);
+    }
+
+    /** {@code column} is one of two fixed names above, never user input. */
+    private Optional<UUID> lockActive(String column, UUID value) {
+        return jdbc.sql("SELECT id FROM inventory_reservation WHERE " + column + " = :value AND status = 'ACTIVE' FOR UPDATE")
+            .param("value", value)
             .query(UUID.class).optional();
-        if (activeReservation.isEmpty()) {
-            return false;
-        }
-        UUID reservationId = activeReservation.get();
+    }
+
+    /** Ends a locked ACTIVE reservation: stock rows in ascending product order, then the reservation. */
+    private boolean close(UUID reservationId, String outcome, String reason) {
         Map<UUID, Integer> lines = new TreeMap<>();
         jdbc.sql("SELECT product_id, quantity FROM inventory_reservation_line WHERE reservation_id = :r")
             .param("r", reservationId)
@@ -142,17 +184,23 @@ class StockService implements StockLedger {
             .list();
 
         Instant now = clock.instant();
+        boolean consume = outcome.equals("CONSUMED");
         for (Map.Entry<UUID, Integer> line : lines.entrySet()) {
             Stock stock = stocks.findForUpdate(line.getKey())
                     .orElseThrow(() -> new IllegalStateException("Stock row missing for reserved product " + line.getKey()));
-            stock.unreserve(line.getValue(), now);
+            if (consume) {
+                stock.consume(line.getValue(), now);
+            } else {
+                stock.unreserve(line.getValue(), now);
+            }
         }
         stocks.flush();
-        jdbc.sql("UPDATE inventory_reservation SET status = 'RELEASED', closed_at = :now WHERE id = :id")
-            .param("now", Timestamp.from(now)).param("id", reservationId)
+        jdbc.sql("UPDATE inventory_reservation SET status = :status, closed_at = :now WHERE id = :id")
+            .param("status", outcome).param("now", Timestamp.from(now)).param("id", reservationId)
             .update();
         for (Map.Entry<UUID, Integer> line : lines.entrySet()) {
-            recordMovement(line.getKey(), "RELEASE", 0, -line.getValue(), "Released for order " + customerOrderId, null, now);
+            int quantity = line.getValue();
+            recordMovement(line.getKey(), consume ? "CONSUME" : "RELEASE", consume ? -quantity : 0, -quantity, reason, null, now);
         }
         return true;
     }

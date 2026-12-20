@@ -90,6 +90,16 @@ class Stock implements Persistable<UUID> {
         updatedAt = now;
     }
 
+    /** A funding capture: the reserved units leave the shelf for good (PRD AC4). */
+    void consume(int quantity, Instant now) {
+        if (quantity > reserved) {
+            throw new IllegalStateException("Consuming more than is reserved for product " + productId);
+        }
+        reserved -= quantity;
+        onHand -= quantity;
+        updatedAt = now;
+    }
+
     StockLevel level() {
         return new StockLevel(onHand, reserved);
     }

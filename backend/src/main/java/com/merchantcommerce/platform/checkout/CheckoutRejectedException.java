@@ -8,7 +8,7 @@ import java.util.List;
  */
 class CheckoutRejectedException extends RuntimeException {
 
-    enum Reason { PRODUCT_UNAVAILABLE, PRICE_CHANGED, OUT_OF_STOCK }
+    enum Reason { PRODUCT_UNAVAILABLE, PRICE_CHANGED, OUT_OF_STOCK, ORDER_EXPIRED, ALREADY_PAID, PAYMENT_IN_PROGRESS }
 
     /** For PRICE_CHANGED: what the customer saw and what the price is now. Null for other reasons. */
     record PriceChange(String productId, long displayedPricePaise, long currentPricePaise) {

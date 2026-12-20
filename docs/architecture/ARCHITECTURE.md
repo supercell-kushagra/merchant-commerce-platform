@@ -62,6 +62,7 @@ Each piece of state has exactly one owning module. Only the owner writes its tab
 | **inventory** | Stock counters, reservations, inventory movements | Reserve all-or-nothing; consume; release exactly once; return stock exactly once; stock adjustments (never below reserved) |
 | **order** | Customer order (payment-phase state, retry window, funding attempt, aggregate status) and merchant orders (decision, fulfilment, deadline) | Funding decision; expiry; activate merchant orders; accept / reject / deadline rejection / fulfilment progress / admin cancellation |
 | **payment** | Payment attempts, provider webhook inbox, non-funding-capture alerts | Create attempt; handle callbacks; reconcile; escalate UNKNOWN; admin "request reconciliation" (admins cannot mark a payment failed) |
+| **paymentsim** | The simulated provider's charges and pending webhooks (stands in for an external system) | Implements the `PaymentGateway` port; sends signed webhooks over HTTP. Nothing depends on it except through the port |
 | **refund** | Refund obligations (unique per trigger), refund attempts, retry schedule | Create obligation; start attempt with capacity reserved; record outcome; retry with backoff; reconcile; escalate; admin retry |
 | **audit** | Append-only admin action log | Record inside the caller's transaction; admin query |
 | **ops** | Nothing (read-only) | Admin monitoring views: UNKNOWN payments, outstanding refund obligations, alerts, stuck workflows |
@@ -91,7 +92,8 @@ everyone ──► identity (current user), audit, platform
 ```
 
 - The merchant → user link lives in `merchant` (`merchant_merchant.owner_user_id`), not in `identity`: identity is depended on by every module, so it must not depend on `merchant`. (Changed from the first draft on 2026-12-21.)
-- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order`; `order ──► inventory (release on expiry), merchant (store names)`. The others arrive with their slices.
+- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order, payment`; `order ──► inventory (reserve hand-over, consume, release), merchant (store names)`; `payment ──► order, refund, audit`; `paymentsim ──► payment.api` (implements the port). ArchUnit enforces that `order` never depends on `payment` and that nothing depends on `paymentsim`.
+- `checkout` also orchestrates T2 (start/retry payment) at `POST /api/orders/{id}/payment-attempts`, with its own key table `checkout_payment_attempt_key`.
 - No database foreign keys between modules' tables; references across modules are plain IDs, checked in code.
 - `order` never calls `payment`. `payment` informs `order` of attempt changes through `order`'s API, and `order` keeps its own copy of the current attempt's status.
 - A refund obligation stores the funding attempt ID and the amounts when it is created, so `refund` never queries `order` or `payment`.
@@ -182,7 +184,7 @@ Every state change is committed before any external call. Anything left in progr
 - **Authentication:** Spring Security with server-side sessions stored in PostgreSQL (Spring Session JDBC), session cookie `HttpOnly`, `Secure`, `SameSite=Lax`, CSRF protection for state-changing requests. Sessions survive redeploys. Passwords hashed with BCrypt.
 - **Roles:** `CUSTOMER`, `MERCHANT` (linked to one merchant), `ADMIN` (single tier, per PRD).
 - **Resource-level authorization:** every query is scoped by the owner (customer ID or merchant ID). Another user's resource returns **404**, not 403, so existence is not revealed.
-- **Webhooks:** separate security filter chain; no user session; signature verified over the raw request body before anything is parsed or stored.
+- **Webhooks:** separate security filter chain; no user session; signature verified over the raw request body before anything is parsed or stored. Implemented: HMAC-SHA256 over `timestamp.body`, constant-time comparison, 5-minute timestamp tolerance; the secret is `app.payments.webhook-secret`, or a random per-process secret for the in-process simulator.
 - **Same origin:** the SPA and API are served from one origin through Caddy, which avoids CORS and cross-site cookie problems.
 - **Secrets:** environment variables only, never committed.
 

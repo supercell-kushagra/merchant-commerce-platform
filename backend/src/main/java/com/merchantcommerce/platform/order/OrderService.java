@@ -1,5 +1,7 @@
 package com.merchantcommerce.platform.order;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,7 +40,7 @@ class OrderService implements OrderPlacement {
     }
 
     record MerchantOrderView(UUID id, UUID merchantId, String merchantName, String status, long subtotalPaise,
-                             List<LineView> lines) {
+                             Instant decisionDeadline, List<LineView> lines) {
     }
 
     record OrderView(OrderSummary summary, List<MerchantOrderView> merchantOrders) {
@@ -83,20 +85,18 @@ class OrderService implements OrderPlacement {
                     .update();
             }
         });
-        return new OrderSummary(orderId, "PENDING_PAYMENT", total, createdAt, expiresAt);
+        return new OrderSummary(orderId, "PENDING_PAYMENT", null, total, createdAt, expiresAt);
     }
 
     @Override
     @Transactional(readOnly = true)
     public OrderSummary summaryOf(UUID orderId, UUID customerUserId) {
         return jdbc.sql("""
-                SELECT id, status, total_paise, created_at, expires_at FROM order_customer_order
+                SELECT id, status, current_attempt_status, total_paise, created_at, expires_at FROM order_customer_order
                 WHERE id = :id AND customer_user_id = :customer
                 """)
             .param("id", orderId).param("customer", customerUserId)
-            .query((rs, i) -> new OrderSummary(rs.getObject("id", UUID.class), rs.getString("status"),
-                    rs.getLong("total_paise"), rs.getTimestamp("created_at").toInstant(),
-                    rs.getTimestamp("expires_at").toInstant()))
+            .query((rs, i) -> summary(rs))
             .optional()
             .orElseThrow(() -> new NotFoundException("Order not found"));
     }
@@ -104,14 +104,19 @@ class OrderService implements OrderPlacement {
     @Transactional(readOnly = true)
     List<OrderSummary> listForCustomer(UUID customerUserId) {
         return jdbc.sql("""
-                SELECT id, status, total_paise, created_at, expires_at FROM order_customer_order
+                SELECT id, status, current_attempt_status, total_paise, created_at, expires_at FROM order_customer_order
                 WHERE customer_user_id = :customer ORDER BY created_at DESC LIMIT 50
                 """)
             .param("customer", customerUserId)
-            .query((rs, i) -> new OrderSummary(rs.getObject("id", UUID.class), rs.getString("status"),
-                    rs.getLong("total_paise"), rs.getTimestamp("created_at").toInstant(),
-                    rs.getTimestamp("expires_at").toInstant()))
+            .query((rs, i) -> summary(rs))
             .list();
+    }
+
+    private static OrderSummary summary(ResultSet rs) throws SQLException {
+        Timestamp expiresAt = rs.getTimestamp("expires_at");
+        return new OrderSummary(rs.getObject("id", UUID.class), rs.getString("status"),
+                rs.getString("current_attempt_status"), rs.getLong("total_paise"),
+                rs.getTimestamp("created_at").toInstant(), expiresAt == null ? null : expiresAt.toInstant());
     }
 
     /** Another customer's order is "not found" (404), never "forbidden": its existence is not revealed. */
@@ -119,15 +124,16 @@ class OrderService implements OrderPlacement {
     OrderView viewForCustomer(UUID orderId, UUID customerUserId) {
         OrderSummary summary = summaryOf(orderId, customerUserId);
         Map<UUID, List<LineView>> lines = new LinkedHashMap<>();
-        record MerchantRow(UUID id, UUID merchantId, String status, long subtotalPaise) {
+        record MerchantRow(UUID id, UUID merchantId, String status, long subtotalPaise, Instant decisionDeadline) {
         }
         List<MerchantRow> merchantRows = jdbc.sql("""
-                SELECT id, merchant_id, status, subtotal_paise FROM order_merchant_order
+                SELECT id, merchant_id, status, subtotal_paise, decision_deadline FROM order_merchant_order
                 WHERE customer_order_id = :id ORDER BY merchant_id
                 """)
             .param("id", orderId)
             .query((rs, i) -> new MerchantRow(rs.getObject("id", UUID.class), rs.getObject("merchant_id", UUID.class),
-                    rs.getString("status"), rs.getLong("subtotal_paise")))
+                    rs.getString("status"), rs.getLong("subtotal_paise"),
+                    rs.getTimestamp("decision_deadline") == null ? null : rs.getTimestamp("decision_deadline").toInstant()))
             .list();
         jdbc.sql("""
                 SELECT l.merchant_order_id, l.product_id, l.product_name, l.unit_price_paise, l.quantity, l.line_total_paise
@@ -143,7 +149,7 @@ class OrderService implements OrderPlacement {
         Map<UUID, String> names = merchants.namesOf(merchantIds);
         List<MerchantOrderView> merchantOrders = merchantRows.stream()
                 .map(r -> new MerchantOrderView(r.id(), r.merchantId(), names.getOrDefault(r.merchantId(), ""),
-                        r.status(), r.subtotalPaise(), lines.getOrDefault(r.id(), List.of())))
+                        r.status(), r.subtotalPaise(), r.decisionDeadline(), lines.getOrDefault(r.id(), List.of())))
                 .toList();
         return new OrderView(summary, merchantOrders);
     }
