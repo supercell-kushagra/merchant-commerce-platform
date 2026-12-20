@@ -11,6 +11,10 @@ export type ProblemDetail = {
   status?: number
   title?: string
   detail?: string
+  /** Machine-readable reason, e.g. OUT_OF_STOCK or PRICE_CHANGED. */
+  code?: string
+  productIds?: string[]
+  priceChanges?: { productId: string; displayedPricePaise: number; currentPricePaise: number }[]
 }
 
 export class ApiError extends Error {
@@ -41,10 +45,11 @@ async function ensureCsrfToken(): Promise<string> {
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
+  headers?: Record<string, string>
 }
 
-export async function api<T>(path: string, { method = 'GET', body }: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+export async function api<T>(path: string, { method = 'GET', body, headers: extra = {} }: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...extra }
   if (method !== 'GET') {
     headers['X-XSRF-TOKEN'] = await ensureCsrfToken()
   }

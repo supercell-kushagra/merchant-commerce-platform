@@ -70,6 +70,26 @@ class Stock implements Persistable<UUID> {
         updatedAt = now;
     }
 
+    boolean canReserve(int quantity) {
+        return onHand - reserved >= quantity;
+    }
+
+    void reserve(int quantity, Instant now) {
+        if (!canReserve(quantity)) {
+            throw new IllegalStateException("Reserving more than is available; callers must check canReserve first");
+        }
+        reserved += quantity;
+        updatedAt = now;
+    }
+
+    void unreserve(int quantity, Instant now) {
+        if (quantity > reserved) {
+            throw new IllegalStateException("Releasing more than is reserved for product " + productId);
+        }
+        reserved -= quantity;
+        updatedAt = now;
+    }
+
     StockLevel level() {
         return new StockLevel(onHand, reserved);
     }

@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { api } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 import { formatPaise } from '../lib/money'
 
 type ProductCard = {
@@ -17,6 +19,35 @@ type ProductPage = { items: ProductCard[]; page: number; size: number; totalItem
 const PAGE_SIZE = 12
 
 /** Public product browsing: listed products of active merchants, newest first. */
+/** Customers get an "Add to cart" button; visitors are invited to log in first. */
+function AddToCart({ product }: { product: ProductCard }) {
+  const { user } = useAuth()
+  const [state, setState] = useState<'idle' | 'added' | 'error'>('idle')
+
+  if (!user) {
+    return <Link to="/login" className="text-sm underline">Log in to buy</Link>
+  }
+  if (user.role !== 'CUSTOMER' || product.available === 0) {
+    return null
+  }
+  async function add() {
+    try {
+      await api(`/api/cart/items/${product.id}`, { method: 'PUT', body: { quantity: 1 } })
+      setState('added')
+    } catch {
+      setState('error')
+    }
+  }
+  if (state === 'added') {
+    return <Link to="/cart" className="text-sm text-emerald-700 underline">In cart · view</Link>
+  }
+  return (
+    <button onClick={() => void add()} className="rounded bg-slate-900 px-3 py-1 text-sm text-white">
+      {state === 'error' ? 'Try again' : 'Add to cart'}
+    </button>
+  )
+}
+
 export function CatalogPage() {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -85,6 +116,7 @@ export function CatalogPage() {
                 <span className="text-sm text-slate-400">Out of stock</span>
               )}
             </div>
+            <div className="mt-3 flex justify-end"><AddToCart product={product} /></div>
           </li>
         ))}
       </ul>

@@ -3,12 +3,17 @@ package com.merchantcommerce.platform.inventory;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.merchantcommerce.platform.common.web.NotFoundException;
+import com.merchantcommerce.platform.inventory.api.InsufficientStockException;
 import com.merchantcommerce.platform.inventory.api.StockLedger;
 import com.merchantcommerce.platform.inventory.api.StockLevel;
 
@@ -59,17 +64,113 @@ class StockService implements StockLedger {
         Instant now = clock.instant();
         stock.adjust(delta, now);
         stocks.flush();
+        recordMovement(productId, "ADJUSTMENT", delta, 0, reason, actorUserId, now);
+        return stock.level();
+    }
+
+    /**
+     * All-or-nothing reservation (PRD AC2, AC3).
+     *
+     * <p>Rows are locked one by one in ascending product ID order. Every checkout uses the same order,
+     * so two checkouts that share products can never wait for each other in a circle (deadlock):
+     * whoever gets the lowest shared product first, goes first.
+     *
+     * <p>If any product is short, the exception propagates and the caller's whole transaction rolls
+     * back, so locks are released and no partial reservation is left behind.
+     */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reserve(UUID customerOrderId, Map<UUID, Integer> quantities) {
+        Map<UUID, Integer> inLockOrder = new TreeMap<>(quantities);
+        List<Stock> locked = new ArrayList<>();
+        List<UUID> shortages = new ArrayList<>();
+        for (Map.Entry<UUID, Integer> entry : inLockOrder.entrySet()) {
+            Optional<Stock> stock = stocks.findForUpdate(entry.getKey());
+            if (stock.isEmpty() || !stock.get().canReserve(entry.getValue())) {
+                shortages.add(entry.getKey());
+            } else {
+                locked.add(stock.get());
+            }
+        }
+        if (!shortages.isEmpty()) {
+            throw new InsufficientStockException(shortages);
+        }
+
+        Instant now = clock.instant();
+        for (Stock stock : locked) {
+            stock.reserve(inLockOrder.get(stock.getId()), now);
+        }
+        stocks.flush();
+
+        UUID reservationId = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO inventory_reservation (id, customer_order_id, status, created_at)
+                VALUES (:id, :orderId, 'ACTIVE', :now)
+                """)
+            .param("id", reservationId).param("orderId", customerOrderId).param("now", Timestamp.from(now))
+            .update();
+        for (Map.Entry<UUID, Integer> entry : inLockOrder.entrySet()) {
+            jdbc.sql("INSERT INTO inventory_reservation_line (reservation_id, product_id, quantity) VALUES (:r, :p, :q)")
+                .param("r", reservationId).param("p", entry.getKey()).param("q", entry.getValue())
+                .update();
+            recordMovement(entry.getKey(), "RESERVE", 0, entry.getValue(), "Reserved for order " + customerOrderId, null, now);
+        }
+    }
+
+    /**
+     * Exactly-once release (PRD AC6). The reservation row is locked first; a second caller (a retried
+     * job, a second server) waits, then sees it is no longer ACTIVE and does nothing.
+     */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean release(UUID customerOrderId) {
+        Optional<UUID> activeReservation = jdbc.sql("""
+                SELECT id FROM inventory_reservation
+                WHERE customer_order_id = :orderId AND status = 'ACTIVE'
+                FOR UPDATE
+                """)
+            .param("orderId", customerOrderId)
+            .query(UUID.class).optional();
+        if (activeReservation.isEmpty()) {
+            return false;
+        }
+        UUID reservationId = activeReservation.get();
+        Map<UUID, Integer> lines = new TreeMap<>();
+        jdbc.sql("SELECT product_id, quantity FROM inventory_reservation_line WHERE reservation_id = :r")
+            .param("r", reservationId)
+            .query((rs, i) -> lines.put(rs.getObject("product_id", UUID.class), rs.getInt("quantity")))
+            .list();
+
+        Instant now = clock.instant();
+        for (Map.Entry<UUID, Integer> line : lines.entrySet()) {
+            Stock stock = stocks.findForUpdate(line.getKey())
+                    .orElseThrow(() -> new IllegalStateException("Stock row missing for reserved product " + line.getKey()));
+            stock.unreserve(line.getValue(), now);
+        }
+        stocks.flush();
+        jdbc.sql("UPDATE inventory_reservation SET status = 'RELEASED', closed_at = :now WHERE id = :id")
+            .param("now", Timestamp.from(now)).param("id", reservationId)
+            .update();
+        for (Map.Entry<UUID, Integer> line : lines.entrySet()) {
+            recordMovement(line.getKey(), "RELEASE", 0, -line.getValue(), "Released for order " + customerOrderId, null, now);
+        }
+        return true;
+    }
+
+    private void recordMovement(UUID productId, String kind, int onHandDelta, int reservedDelta,
+                                String reason, UUID actorUserId, Instant now) {
         jdbc.sql("""
                 INSERT INTO inventory_movement (id, product_id, kind, on_hand_delta, reserved_delta, reason, actor_user_id, created_at)
-                VALUES (:id, :productId, 'ADJUSTMENT', :delta, 0, :reason, :actor, :createdAt)
+                VALUES (:id, :productId, :kind, :onHandDelta, :reservedDelta, :reason, :actor, :createdAt)
                 """)
             .param("id", UUID.randomUUID())
             .param("productId", productId)
-            .param("delta", delta)
+            .param("kind", kind)
+            .param("onHandDelta", onHandDelta)
+            .param("reservedDelta", reservedDelta)
             .param("reason", reason)
             .param("actor", actorUserId)
             .param("createdAt", Timestamp.from(now))
             .update();
-        return stock.level();
     }
 }

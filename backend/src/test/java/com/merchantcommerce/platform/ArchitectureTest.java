@@ -42,6 +42,15 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule otherModulesOnlyUseTheAuditApiPackage = onlyApiOf("audit");
 
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheCartApiPackage = onlyApiOf("cart");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheOrderApiPackage = onlyApiOf("order");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheCheckoutApiPackage = onlyApiOf("checkout");
+
     /** Code outside a module may use its {@code api} package, never its internals. */
     private static ArchRule onlyApiOf(String module) {
         String root = "com.merchantcommerce.platform." + module;

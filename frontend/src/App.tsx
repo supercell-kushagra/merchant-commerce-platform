@@ -3,8 +3,10 @@ import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from 'react-rou
 import { AuthProvider, useAuth, type Role } from './auth/AuthContext'
 import { AdminMerchantsPage } from './pages/AdminMerchantsPage'
 import { AuthPage } from './pages/AuthPage'
+import { CartPage } from './pages/CartPage'
 import { CatalogPage } from './pages/CatalogPage'
 import { MerchantDashboard } from './pages/MerchantDashboard'
+import { OrderDetailPage, OrdersPage } from './pages/OrdersPage'
 import { SellPage } from './pages/SellPage'
 
 /** Client-side guard for convenience only; the server enforces every role check itself. */
@@ -28,6 +30,8 @@ function Header() {
         <nav className="flex items-center gap-5 text-sm">
           <Link to="/" className="text-base font-semibold">Merchant Commerce</Link>
           <NavLink to="/" end className={link}>Products</NavLink>
+          {user?.role === 'CUSTOMER' && <NavLink to="/cart" className={link}>Cart</NavLink>}
+          {user?.role === 'CUSTOMER' && <NavLink to="/orders" className={link}>My orders</NavLink>}
           {user?.role === 'MERCHANT' && <NavLink to="/merchant" className={link}>My store</NavLink>}
           {user?.role === 'ADMIN' && <NavLink to="/admin/merchants" className={link}>Merchants</NavLink>}
         </nav>
@@ -61,6 +65,9 @@ export default function App() {
               <Route path="/login" element={<AuthPage mode="login" />} />
               <Route path="/register" element={<AuthPage mode="register" />} />
               <Route path="/sell" element={<SellPage />} />
+              <Route path="/cart" element={<RequireRole role="CUSTOMER"><CartPage /></RequireRole>} />
+              <Route path="/orders" element={<RequireRole role="CUSTOMER"><OrdersPage /></RequireRole>} />
+              <Route path="/orders/:orderId" element={<RequireRole role="CUSTOMER"><OrderDetailPage /></RequireRole>} />
               <Route path="/merchant" element={<RequireRole role="MERCHANT"><MerchantDashboard /></RequireRole>} />
               <Route path="/admin/merchants" element={<RequireRole role="ADMIN"><AdminMerchantsPage /></RequireRole>} />
               <Route path="*" element={<Navigate to="/" replace />} />

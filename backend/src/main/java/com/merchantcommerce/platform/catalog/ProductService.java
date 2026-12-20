@@ -1,12 +1,16 @@
 package com.merchantcommerce.platform.catalog;
 
 import java.time.Clock;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+import com.merchantcommerce.platform.catalog.api.ProductCatalog;
+import com.merchantcommerce.platform.catalog.api.ProductSnapshot;
 import com.merchantcommerce.platform.common.web.NotFoundException;
 import com.merchantcommerce.platform.inventory.api.StockLedger;
 import com.merchantcommerce.platform.inventory.api.StockLevel;
@@ -19,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 @Service
-class ProductService {
+class ProductService implements ProductCatalog {
 
     private final ProductRepository products;
     private final StockLedger stockLedger;
@@ -105,6 +109,20 @@ class ProductService {
                 .map(p -> new CustomerView(p, names.getOrDefault(p.getMerchantId(), ""),
                         levels.getOrDefault(p.getId(), StockLevel.NONE).available()))
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, ProductSnapshot> snapshots(Collection<UUID> productIds) {
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Product> found = products.findAllById(productIds);
+        Set<UUID> active = merchants.activeMerchantIds();
+        Map<UUID, String> names = merchants.namesOf(found.stream().map(Product::getMerchantId).distinct().toList());
+        return found.stream().collect(Collectors.toMap(Product::getId, p -> new ProductSnapshot(
+                p.getId(), p.getMerchantId(), names.getOrDefault(p.getMerchantId(), ""), p.getName(),
+                p.getPricePaise(), p.isListed() && active.contains(p.getMerchantId()))));
     }
 
     /** "50% off_sale" must match those characters literally, not as LIKE wildcards. */

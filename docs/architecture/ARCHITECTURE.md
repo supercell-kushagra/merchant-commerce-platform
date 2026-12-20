@@ -57,8 +57,8 @@ Each piece of state has exactly one owning module. Only the owner writes its tab
 | **identity** | Users, password hashes, roles | Register, log in, resolve the current user; create a merchant account for the merchant module (`AccountRegistration`) |
 | **merchant** | Merchant profile, owning user (`owner_user_id`, one store per account) and status (pending / active / suspended) | Merchant application (account + pending store in one transaction); admin activate/suspend (audited); "which merchants are active?" |
 | **catalog** | Products and current prices | Merchant product management; public browsing (listed products of active merchants); price lookup for checkout |
-| **cart** | Customer cart | Add, remove, view |
-| **checkout** | No domain state (uses the platform idempotency store) | Place checkout; start first payment attempt; retry after definitive failure |
+| **cart** | Customer cart (one row per customer and product; prices are never stored, always read fresh) | Add/change quantity, remove, view grouped by merchant; remove purchased products after checkout |
+| **checkout** | Only its idempotency keys (`checkout_idempotency_key`); no order or stock state | Place checkout; start first payment attempt; retry after definitive failure |
 | **inventory** | Stock counters, reservations, inventory movements | Reserve all-or-nothing; consume; release exactly once; return stock exactly once; stock adjustments (never below reserved) |
 | **order** | Customer order (payment-phase state, retry window, funding attempt, aggregate status) and merchant orders (decision, fulfilment, deadline) | Funding decision; expiry; activate merchant orders; accept / reject / deadline rejection / fulfilment progress / admin cancellation |
 | **payment** | Payment attempts, provider webhook inbox, non-funding-capture alerts | Create attempt; handle callbacks; reconcile; escalate UNKNOWN; admin "request reconciliation" (admins cannot mark a payment failed) |
@@ -70,7 +70,7 @@ Deliberate choices:
 
 - **Fulfilment lives in `order`.** The PRD makes acceptance, rejection, deadline rejection, admin cancellation and fulfilment progress compete on one merchant order. One state machine on one row is the only simple way to guarantee "goods never ship while being refunded".
 - **No behaviour-owning admin module.** Admin is a role. Each admin action lives in the module that owns the state (suspend → merchant, cancel → order, reconcile → payment, retry → refund) under `/api/admin/**`.
-- **`checkout` coordinates but owns no domain state.** Customer-order state belongs to `order`, so `checkout` cannot grow into a god module.
+- **`checkout` coordinates but owns no domain state.** Customer-order state belongs to `order`, so `checkout` cannot grow into a god module. Its only table is its idempotency key store. (Changed 2026-12-21: the first draft had a shared platform idempotency store; one table per use is simpler until a second use exists, and payment attempts will need their own key rules.)
 - **No notification module in the MVP.** Customer notification policy is still open. Admin alerts are database records shown in the admin UI.
 
 ---
@@ -85,11 +85,13 @@ payment  ──► order (funding decision), refund (obligation for a non-fundin
 order    ──► inventory (consume / return stock), refund (create obligation), merchant
 refund   ──► gateway port only
 catalog  ──► merchant, inventory (create stock row with a product; show availability)
+cart     ──► catalog (product snapshots), inventory (availability)
 inventory──► merchant (resolve the caller's store)
 everyone ──► identity (current user), audit, platform
 ```
 
 - The merchant → user link lives in `merchant` (`merchant_merchant.owner_user_id`), not in `identity`: identity is depended on by every module, so it must not depend on `merchant`. (Changed from the first draft on 2026-12-21.)
+- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order`; `order ──► inventory (release on expiry), merchant (store names)`. The others arrive with their slices.
 - No database foreign keys between modules' tables; references across modules are plain IDs, checked in code.
 - `order` never calls `payment`. `payment` informs `order` of attempt changes through `order`'s API, and `order` keeps its own copy of the current attempt's status.
 - A refund obligation stores the funding attempt ID and the amounts when it is created, so `refund` never queries `order` or `payment`.

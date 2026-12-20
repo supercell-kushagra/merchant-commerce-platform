@@ -128,6 +128,42 @@ public final class TestApi {
                         """.formatted(delta)));
     }
 
+    public ResultActions setCartQuantity(Cookie customer, String productId, int quantity) throws Exception {
+        return mvc.perform(put("/api/cart/items/{id}", productId).with(csrf()).cookie(customer)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"quantity\": %d}".formatted(quantity)));
+    }
+
+    /** A checkout line: product, quantity and the price the customer saw. */
+    public record Line(String productId, int quantity, long unitPricePaise) {
+    }
+
+    public ResultActions checkout(Cookie customer, String idempotencyKey, Line... lines) throws Exception {
+        String body = java.util.Arrays.stream(lines)
+                .map(l -> "{\"productId\": \"%s\", \"quantity\": %d, \"unitPricePaise\": %d}"
+                        .formatted(l.productId(), l.quantity(), l.unitPricePaise()))
+                .collect(java.util.stream.Collectors.joining(",", "{\"lines\": [", "]}"));
+        var request = post("/api/checkouts").with(csrf()).cookie(customer)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+        if (idempotencyKey != null) {
+            request.header("Idempotency-Key", idempotencyKey);
+        }
+        return mvc.perform(request);
+    }
+
+    public static String newKey() {
+        return UUID.randomUUID().toString();
+    }
+
+    /** A listed product of an ACTIVE merchant with this much stock. */
+    public String stockedProduct(MerchantAccount merchant, long pricePaise, int stock) throws Exception {
+        String productId = product(merchant.session(), unique("Product"), pricePaise);
+        if (stock > 0) {
+            adjustStock(merchant.session(), productId, stock).andExpect(status().isOk());
+        }
+        return productId;
+    }
+
     /** Anonymous browse, filtered by a unique name so results don't depend on other tests' data. */
     public ResultActions browse(String query) throws Exception {
         return mvc.perform(get("/api/catalog/products").param("q", query));
