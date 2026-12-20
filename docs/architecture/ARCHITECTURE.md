@@ -1,0 +1,257 @@
+# Architecture: Merchant Commerce & Order Management Platform
+
+**Status:** Approved for implementation (initial version). Decisions marked *Deferred* are taken in the slice that needs them.
+**Scope:** High-level architecture, module ownership, transaction and asynchronous boundaries, reliability, security and deployment. Database schemas, API contracts and event contracts are designed per slice and recorded in their own documents.
+
+---
+
+## 1. Context
+
+A multi-merchant marketplace: one customer checkout can contain products from several merchants. One **customer order** groups one **merchant order** per merchant, and each merchant fulfils independently. Payment is captured at checkout. Rejected or cancelled merchant orders are refunded in full.
+
+The hard parts are correctness under concurrency, retries and ambiguous payment outcomes:
+
+- Stock is reserved for every item in a checkout atomically, and never goes negative.
+- A payment timeout is **UNKNOWN**, not failed. Stock stays reserved until the outcome is known.
+- At most one captured payment attempt funds an order. Any other capture is refunded in full.
+- Merchant actions (accept, reject, deadline rejection, admin cancellation, fulfilment progress) on one merchant order resolve by **first committed transition wins**.
+- A refund **obligation** (what is owed) is separate from refund **attempts** (each try to pay it). Failed attempts never erase the obligation.
+- Checkout, payment attempts, callbacks and refunds must be safe to repeat.
+
+---
+
+## 2. Architectural style
+
+**Modular monolith.** One Spring Boot application, one PostgreSQL database, business modules separated by package with enforced dependency rules.
+
+Why not microservices: the critical invariants span checkout, inventory, order and payment. In one database, each invariant can be protected by **one local transaction**. Splitting them into services would need sagas and compensations for rules that are currently a single `COMMIT`. There is one developer, no independent scaling need and no team boundary that would justify the cost. See §12 for what would change this.
+
+```
+React SPA (customer / merchant / admin areas, role-gated)
+        │ same origin: Caddy serves the SPA and proxies /api      Payment-provider webhooks
+        ▼                                                          (signature-verified)
+┌──────────────────────── Spring Boot modular monolith ─────────────────────────┐
+│ Domain modules                                                                 │
+│   identity · merchant · catalog · cart · checkout (orchestration only)        │
+│   inventory · order (customer + merchant orders, including fulfilment)        │
+│   payment (attempts, webhook inbox, reconciliation)                           │
+│   refund (obligations, attempts, execution, reconciliation)                   │
+│   audit (admin action log) · ops (read-only monitoring queries)               │
+│ Platform (shared, no business rules)                                           │
+│   shared kernel (Money, IDs, Clock) · idempotency store · outbox + relay ·    │
+│   processed-event / inbox tables · job claiming · PaymentGateway port +       │
+│   simulator adapter · security · observability                                │
+└───────────────────┬─────────────────────────────────┬─────────────────────────┘
+                    ▼                                 ▼
+             PostgreSQL (source of truth)      Kafka (facts published after commit)
+```
+
+---
+
+## 3. Modules and ownership
+
+Each piece of state has exactly one owning module. Only the owner writes its tables.
+
+| Module | Owns | Main operations |
+|---|---|---|
+| **identity** | Users, password hashes, roles, link from a merchant user to its merchant | Register, log in, resolve the current user |
+| **merchant** | Merchant profile and status (active / suspended) | Admin activate/suspend (audited); "may this merchant take new checkouts?" |
+| **catalog** | Products and current prices | Merchant product management; price lookup for checkout |
+| **cart** | Customer cart | Add, remove, view |
+| **checkout** | No domain state (uses the platform idempotency store) | Place checkout; start first payment attempt; retry after definitive failure |
+| **inventory** | Stock counters, reservations, inventory movements | Reserve all-or-nothing; consume; release exactly once; return stock exactly once; stock adjustments (never below reserved) |
+| **order** | Customer order (payment-phase state, retry window, funding attempt, aggregate status) and merchant orders (decision, fulfilment, deadline) | Funding decision; expiry; activate merchant orders; accept / reject / deadline rejection / fulfilment progress / admin cancellation |
+| **payment** | Payment attempts, provider webhook inbox, non-funding-capture alerts | Create attempt; handle callbacks; reconcile; escalate UNKNOWN; admin "request reconciliation" (admins cannot mark a payment failed) |
+| **refund** | Refund obligations (unique per trigger), refund attempts, retry schedule | Create obligation; start attempt with capacity reserved; record outcome; retry with backoff; reconcile; escalate; admin retry |
+| **audit** | Append-only admin action log | Record inside the caller's transaction; admin query |
+| **ops** | Nothing (read-only) | Admin monitoring views: UNKNOWN payments, outstanding refund obligations, alerts, stuck workflows |
+
+Deliberate choices:
+
+- **Fulfilment lives in `order`.** The PRD makes acceptance, rejection, deadline rejection, admin cancellation and fulfilment progress compete on one merchant order. One state machine on one row is the only simple way to guarantee "goods never ship while being refunded".
+- **No behaviour-owning admin module.** Admin is a role. Each admin action lives in the module that owns the state (suspend → merchant, cancel → order, reconcile → payment, retry → refund) under `/api/admin/**`.
+- **`checkout` coordinates but owns no domain state.** Customer-order state belongs to `order`, so `checkout` cannot grow into a god module.
+- **No notification module in the MVP.** Customer notification policy is still open. Admin alerts are database records shown in the admin UI.
+
+---
+
+## 4. Module dependency rules
+
+Dependencies point one way. Cycles are forbidden and checked by architecture tests (ArchUnit).
+
+```
+checkout ──► cart, catalog, merchant, inventory, order, payment
+payment  ──► order (funding decision), refund (obligation for a non-funding capture), gateway port
+order    ──► inventory (consume / return stock), refund (create obligation), merchant
+refund   ──► gateway port only
+catalog  ──► merchant
+everyone ──► identity (current user), audit, platform
+```
+
+- `order` never calls `payment`. `payment` informs `order` of attempt changes through `order`'s API, and `order` keeps its own copy of the current attempt's status.
+- A refund obligation stores the funding attempt ID and the amounts when it is created, so `refund` never queries `order` or `payment`.
+- Modules talk through a small public API package (`<module>.api`). Everything else is package-private or under `<module>.internal`.
+- Other modules' data is referenced **by ID only**: no JPA relationships across modules.
+- Every table is prefixed with its owning module (`identity_user_account`, later `inventory_reservation`, ...), so ownership is visible in the schema. Library tables (`spring_session*`, Flyway's history table) are the only exceptions. All tables are created by Flyway migrations; Hibernate only validates.
+
+---
+
+## 5. Transaction boundaries
+
+Each row is **one local PostgreSQL transaction**. "→ outbox" means an event row is written in the same transaction.
+
+| # | Operation | Inside the transaction |
+|---|---|---|
+| T1 | Place checkout | Idempotency record; server-side pricing; reserve every item (all or none); create customer order + merchant orders with price snapshots; set no-attempt expiry time → outbox |
+| T2 | Start attempt / retry | Idempotency record; lock customer order; reject if `EXPIRED`, or an attempt is in progress or UNKNOWN; retry re-reserves all items; create attempt (in progress). **Provider call happens after commit.** |
+| T3 | Provider callback or result | Insert into webhook inbox (duplicates rejected by unique key); transition attempt; then **funding capture**: lock customer order, mark funded, consume reservation, activate merchant orders with snapshotted deadlines → outbox; or **non-funding capture**: create refund obligation, create alert, release any reservation still attached; or **definitive failure**: release reservation, open 15-minute retry window |
+| T4 | Expiry job (one order) | Lock customer order; re-check condition; expire; release reservation; mark unfunded merchant orders terminal → outbox |
+| T5 | Merchant-order transition | Lock merchant order; transition; for rejection, deadline rejection or admin cancellation: return stock, create refund obligation, audit record if admin → outbox |
+| T6 | Refund attempt start | Lock obligation and the funding attempt's refund capacity; check no attempt in progress or UNKNOWN; reserve capacity; create attempt. **Provider call happens after commit.** |
+| T7 | Refund outcome / reconciliation | Transition attempt; close obligation, or release capacity and schedule retry, or escalate → outbox |
+
+### External calls are never inside a transaction
+
+Payment and refund provider calls follow the same three steps:
+
+1. **Commit intent:** create the attempt (and reservation or refund capacity).
+2. **Call the provider** outside any transaction, using the attempt ID as the provider's idempotency key.
+3. **Commit outcome** in a new transaction.
+
+If the process crashes between steps, a durable in-progress attempt remains. Reconciliation later moves it to a definitive outcome or to UNKNOWN. This is how the PRD's UNKNOWN rule is implemented, and why no distributed transaction is needed.
+
+### Serialization points (first committed transition wins)
+
+| Race | Row every competing operation locks |
+|---|---|
+| Attempt start / retry vs. expiry vs. funding decision | Customer order |
+| Merchant decision, fulfilment, deadline rejection, admin cancellation | Merchant order |
+| Refund attempts on one obligation; payment-level refund limit | Refund obligation + funding payment attempt |
+| Stock changes | Inventory row per product |
+
+Competing operations take `SELECT … FOR UPDATE` on the serialization row, re-check state after acquiring the lock, and the loser returns `409 Conflict` with no side effects. Rows are always locked in a fixed order (for multi-product reservations: ascending product ID) to avoid deadlocks. Database `CHECK` and `UNIQUE` constraints back up every invariant in case application code is wrong.
+
+---
+
+## 6. Events and Kafka
+
+**Kafka carries facts after commit. It is never in the middle of a transition that protects an invariant.** Those transitions are the synchronous in-process transactions in §5.
+
+- **Outbox:** domain events are inserted into an `outbox_event` table in the business transaction. A relay polls unpublished rows, publishes to Kafka, and marks them published. Delivery is at-least-once.
+- **Consumers:** each consumer records `(consumer_name, event_id)` in a processed-event table in the same transaction as its own database changes, so redelivery has no effect.
+- **What consumes events in the MVP:** the refund executor (immediate trigger to start a refund attempt; a scheduler sweep is the safety net) and operational projections. Notifications can be added later as another consumer.
+- **Envelope:** `eventId` (UUID), `eventType`, `schemaVersion`, `aggregateType`, `aggregateId`, `occurredAt`, `correlationId`, `payload`.
+- **Topics:** one per owning aggregate (for example `order.customer-order.v1`), keyed by aggregate ID so events for one order stay in order.
+- **Schema evolution:** JSON, additive changes only, consumers ignore unknown fields. A breaking change gets a new `schemaVersion` (or a new topic). No schema registry in the MVP.
+- **Not used:** Kafka transactions / exactly-once. They do not cover PostgreSQL; the idempotent consumer does.
+
+---
+
+## 7. Reliability
+
+### Retries
+
+| Kind | Where it lives |
+|---|---|
+| Refund attempt retries (minutes to hours) | Database: `next_attempt_at`, attempt count, exponential backoff with jitter, configurable bound. A scheduler picks up due rows. |
+| Short HTTP retries to the provider (seconds) | In-memory, only with the same provider idempotency key |
+| Kafka consumer failures | Short backoff, then dead-letter topic, which is counted and shown to admins |
+| Outbox relay | Retries indefinitely; backlog size is a metric and alert |
+
+Payment attempts are not retried by the system: a new attempt is a customer action (PRD).
+
+### Scheduled jobs
+
+No-attempt expiry (15 min) · retry-window expiry (15 min, only if no retry attempt started) · merchant response deadline (24 h default, snapshotted per order) · payment reconciliation and escalation · refund retry, reconciliation and escalation · outbox relay.
+
+Jobs read absolute due timestamps stored on the owning rows, claim work with `FOR UPDATE SKIP LOCKED` so that running two app instances is safe, and process **one aggregate per transaction** through the same command code the API uses. Time comes from an injected `java.time.Clock` so deadlines are testable.
+
+### Crash recovery
+
+Every state change is committed before any external call. Anything left in progress past a threshold is picked up by reconciliation. The outbox guarantees committed events are eventually published.
+
+---
+
+## 8. Security
+
+- **Authentication:** Spring Security with server-side sessions stored in PostgreSQL (Spring Session JDBC), session cookie `HttpOnly`, `Secure`, `SameSite=Lax`, CSRF protection for state-changing requests. Sessions survive redeploys. Passwords hashed with BCrypt.
+- **Roles:** `CUSTOMER`, `MERCHANT` (linked to one merchant), `ADMIN` (single tier, per PRD).
+- **Resource-level authorization:** every query is scoped by the owner (customer ID or merchant ID). Another user's resource returns **404**, not 403, so existence is not revealed.
+- **Webhooks:** separate security filter chain; no user session; signature verified over the raw request body before anything is parsed or stored.
+- **Same origin:** the SPA and API are served from one origin through Caddy, which avoids CORS and cross-site cookie problems.
+- **Secrets:** environment variables only, never committed.
+
+---
+
+## 9. Observability
+
+- Correlation ID per request (header or generated), added to logs and outbox event headers.
+- Structured JSON logs in deployed environments.
+- Micrometer metrics via Actuator: outbox backlog, dead-letter count, UNKNOWN payment count and age, outstanding and escalated refund obligations, job runs.
+- Actuator health endpoint for deploy checks. Prometheus/Grafana are optional, not part of the MVP.
+
+---
+
+## 10. Testing strategy
+
+- **Unit tests** for state machines and pure rules (Money, limits, aggregate status).
+- **Integration tests with Testcontainers** (real PostgreSQL and Kafka) for transactions, locking, constraints, outbox and consumers.
+- **Concurrency tests** for every race in §5: last unit of stock, expiry vs. attempt start, accept vs. deadline, cancellation vs. fulfilment, concurrent refund attempts.
+- **Scenario tests** driven by the payment simulator: timeout, late capture, duplicate and out-of-order callbacks, definitive failure, refund UNKNOWN.
+- **Architecture tests** (ArchUnit) for module dependency rules.
+
+Every PRD acceptance criterion maps to at least one automated test.
+
+---
+
+## 11. Deployment
+
+- **Local:** Docker Compose runs PostgreSQL and Kafka; the app runs from the IDE or Maven.
+- **Production (demo):** one small Linux VM running Docker Compose: the app container, PostgreSQL, single-node Kafka (KRaft), and Caddy serving the SPA, proxying `/api`, and handling HTTPS.
+- **CI/CD:** GitHub Actions runs tests on every push, builds the image, and deploys to the VM over SSH.
+- **Payment provider:** a built-in simulator adapter behind the `PaymentGateway` port, with an admin-visible control panel to trigger timeouts, late captures and duplicate callbacks. A real provider can be added behind the same port later.
+
+---
+
+## 12. Future evolution
+
+Extract a module into its own service only for a concrete reason:
+
+- **payment**, to isolate payment-card compliance scope or provider integrations;
+- **catalog**, if read traffic or search needs scale independently;
+- a module owned by a separate team needing its own release cadence.
+
+What keeps extraction possible: one owner per table, cross-module references by ID only, events with explicit contracts, and module APIs instead of shared entities.
+
+Deliberately avoided: event sourcing, a separate CQRS read database, saga or workflow engines, Kafka Streams, a schema registry, Redis, Elasticsearch, Kubernetes.
+
+---
+
+## 13. Decisions
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | Modular monolith, one PostgreSQL database | Approved (project direction) |
+| D2 | Kafka only after commit, via transactional outbox; never inside invariant-protecting transitions | Approved |
+| D3 | Fulfilment is part of the `order` module; no behaviour-owning admin module; notification deferred | Approved |
+| D4 | Provider calls outside transactions: commit intent → call → commit outcome | Approved |
+| D5 | Pessimistic row locks on the serialization rows in §5, fixed lock order, DB constraints as backstop | Approved |
+| D6 | Server-side sessions in PostgreSQL (Spring Session JDBC), CSRF on, same-origin SPA via Caddy | Approved |
+| D7 | UUID primary keys for aggregates and events (generated in the application) | Approved |
+| D8 | Money as `BIGINT` paise (INR minor units); `Money` value type in the shared kernel | Approved |
+| D9 | Single Maven project, packages per module, ArchUnit-enforced dependency rules | Approved |
+| D10 | Payment simulator adapter for the MVP behind a `PaymentGateway` port | Approved (provider is PRD open question 4) |
+| D11 | Reservation is its own record (ACTIVE → CONSUMED / RELEASED) linked to the checkout and the attempt it backs | Approved |
+| D12 | Exact table designs, event payloads, fulfilment states, customer-order status for the open combination | *Deferred* to the slice that needs them (fulfilment states and one status combination wait on PRD open questions 6 and 7) |
+
+---
+
+## 14. Build order
+
+1. Skeleton: build, local infrastructure, database migrations, authentication with three roles, CI.
+2. Deploy the skeleton.
+3. Catalog, cart, checkout with atomic reservation and idempotency.
+4. Payment simulator, attempts, webhooks, funding decision, UNKNOWN and reconciliation.
+5. Merchant decisions and fulfilment, expiry and deadline jobs.
+6. Refunds; outbox relay and Kafka consumers.
+7. Admin monitoring, simulator panel, demo data.

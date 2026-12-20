@@ -1,0 +1,62 @@
+# Merchant Commerce & Order Management Platform
+
+A multi-merchant marketplace backend and web app. A customer checks out products from several merchants in one payment; each merchant then accepts, rejects and fulfils its own part of the order independently.
+
+The project focuses on the backend problems that make this hard:
+
+- reserving stock for every item in a checkout atomically, with no overselling under concurrent purchases;
+- payment outcomes that can be **unknown** (timeouts, missing callbacks), late or duplicated;
+- refunds that must never exceed what was captured, and must survive failed attempts;
+- races between merchants, administrators and scheduled jobs acting on the same order;
+- reliable event publishing (transactional outbox) and idempotent consumers.
+
+> **Status:** in active development. Implemented so far: project skeleton, database migrations, session-based authentication with three roles, CI. See [Build order](docs/architecture/ARCHITECTURE.md#14-build-order).
+
+## Architecture
+
+A **modular monolith**: one Spring Boot application with enforced module boundaries, one PostgreSQL database as the source of truth, and Kafka for events published after commit. The full design, including transaction boundaries and why Kafka is kept out of invariant-protecting paths, is in [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md).
+
+| Layer | Technology |
+|---|---|
+| Backend | Java 21, Spring Boot 4, Spring Security 7, Spring Data JPA, Flyway |
+| Data and messaging | PostgreSQL 17, Apache Kafka 4 (KRaft) |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS |
+| Testing | JUnit 5, Testcontainers (real PostgreSQL and Kafka), ArchUnit |
+| Delivery | Docker Compose, GitHub Actions |
+
+## Running locally
+
+Prerequisites: Java 21, Docker, Node.js 26.
+
+```bash
+# 1. Start PostgreSQL (host port 15432) and Kafka (9092)
+docker compose -f infrastructure/compose.local.yaml up -d
+
+# 2. Start the backend on http://localhost:8080
+#    The two variables create a demo administrator on first start.
+cd backend
+BOOTSTRAP_ADMIN_EMAIL=admin@demo.local BOOTSTRAP_ADMIN_PASSWORD=change-me-please ./mvnw spring-boot:run
+
+# 3. In another terminal, start the frontend on http://localhost:5173
+cd frontend
+npm install
+npm run dev
+```
+
+The Vite dev server proxies `/api` to the backend, so the browser sees a single origin, as in production.
+
+## Tests
+
+```bash
+cd backend && ./mvnw verify      # unit, integration (Testcontainers) and architecture tests; needs Docker
+cd frontend && npm run lint && npm run build
+```
+
+## Repository layout
+
+```
+backend/         Spring Boot application (one package per business module)
+frontend/        React single-page app (customer, merchant and admin areas)
+infrastructure/  Docker Compose files for local development and deployment
+docs/            Architecture and design documents
+```

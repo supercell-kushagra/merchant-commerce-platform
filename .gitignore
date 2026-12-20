@@ -1,0 +1,15 @@
+# Private project-management and AI-assisted development guidance
+/AGENTS.md
+/CLAUDE.md
+/docs/engineering/PROJECT_HANDBOOK.md
+
+# Internal product requirements remain private unless explicitly approved
+/docs/product/PRD.md
+
+# Keep documentation directories traversable so public docs remain trackable
+!/docs/
+!/docs/**/
+
+# Internal review notes; keep these directories and their contents private
+/docs/internal-review-notes/
+/docs/reviews/internal/
