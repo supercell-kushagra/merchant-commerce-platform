@@ -54,9 +54,9 @@ Each piece of state has exactly one owning module. Only the owner writes its tab
 
 | Module | Owns | Main operations |
 |---|---|---|
-| **identity** | Users, password hashes, roles, link from a merchant user to its merchant | Register, log in, resolve the current user |
-| **merchant** | Merchant profile and status (active / suspended) | Admin activate/suspend (audited); "may this merchant take new checkouts?" |
-| **catalog** | Products and current prices | Merchant product management; price lookup for checkout |
+| **identity** | Users, password hashes, roles | Register, log in, resolve the current user; create a merchant account for the merchant module (`AccountRegistration`) |
+| **merchant** | Merchant profile, owning user (`owner_user_id`, one store per account) and status (pending / active / suspended) | Merchant application (account + pending store in one transaction); admin activate/suspend (audited); "which merchants are active?" |
+| **catalog** | Products and current prices | Merchant product management; public browsing (listed products of active merchants); price lookup for checkout |
 | **cart** | Customer cart | Add, remove, view |
 | **checkout** | No domain state (uses the platform idempotency store) | Place checkout; start first payment attempt; retry after definitive failure |
 | **inventory** | Stock counters, reservations, inventory movements | Reserve all-or-nothing; consume; release exactly once; return stock exactly once; stock adjustments (never below reserved) |
@@ -84,10 +84,13 @@ checkout ──► cart, catalog, merchant, inventory, order, payment
 payment  ──► order (funding decision), refund (obligation for a non-funding capture), gateway port
 order    ──► inventory (consume / return stock), refund (create obligation), merchant
 refund   ──► gateway port only
-catalog  ──► merchant
+catalog  ──► merchant, inventory (create stock row with a product; show availability)
+inventory──► merchant (resolve the caller's store)
 everyone ──► identity (current user), audit, platform
 ```
 
+- The merchant → user link lives in `merchant` (`merchant_merchant.owner_user_id`), not in `identity`: identity is depended on by every module, so it must not depend on `merchant`. (Changed from the first draft on 2026-12-21.)
+- No database foreign keys between modules' tables; references across modules are plain IDs, checked in code.
 - `order` never calls `payment`. `payment` informs `order` of attempt changes through `order`'s API, and `order` keeps its own copy of the current attempt's status.
 - A refund obligation stores the funding attempt ID and the amounts when it is created, so `refund` never queries `order` or `payment`.
 - Modules talk through a small public API package (`<module>.api`). Everything else is package-private or under `<module>.internal`.

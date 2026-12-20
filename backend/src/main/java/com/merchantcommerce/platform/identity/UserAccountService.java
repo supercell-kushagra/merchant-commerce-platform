@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.Locale;
 
 import com.merchantcommerce.platform.common.web.ConflictException;
+import com.merchantcommerce.platform.identity.api.AccountRegistration;
 import com.merchantcommerce.platform.identity.api.AuthenticatedUser;
 import com.merchantcommerce.platform.identity.api.Role;
 
@@ -24,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  * the unique index is what actually prevents two concurrent registrations with the same email.
  */
 @Service
-class UserAccountService implements UserDetailsService {
+class UserAccountService implements UserDetailsService, AccountRegistration {
 
     private final UserAccountRepository accounts;
     private final PasswordEncoder passwordEncoder;
@@ -55,6 +56,12 @@ class UserAccountService implements UserDetailsService {
             throw new ConflictException("An account with this email already exists");
         }
         return account.toAuthenticatedUser();
+    }
+
+    @Override
+    @Transactional
+    public AuthenticatedUser registerMerchantAccount(String email, String rawPassword, String displayName) {
+        return register(email, rawPassword, displayName, Role.MERCHANT);
     }
 
     @Transactional(readOnly = true)

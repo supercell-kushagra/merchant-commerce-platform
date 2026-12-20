@@ -28,8 +28,27 @@ class ArchitectureTest {
                     "org.springframework..", "org.slf4j..", "tools.jackson..", "com.fasterxml.jackson..");
 
     @ArchTest
-    static final ArchRule otherModulesOnlyUseTheIdentityApiPackage = noClasses()
-            .that().resideOutsideOfPackage("com.merchantcommerce.platform.identity..")
-            .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.identity")
-            .allowEmptyShould(true);
+    static final ArchRule otherModulesOnlyUseTheIdentityApiPackage = onlyApiOf("identity");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheMerchantApiPackage = onlyApiOf("merchant");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheCatalogApiPackage = onlyApiOf("catalog");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheInventoryApiPackage = onlyApiOf("inventory");
+
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheAuditApiPackage = onlyApiOf("audit");
+
+    /** Code outside a module may use its {@code api} package, never its internals. */
+    private static ArchRule onlyApiOf(String module) {
+        String root = "com.merchantcommerce.platform." + module;
+        return noClasses()
+                .that().resideOutsideOfPackage(root + "..")
+                .should().dependOnClassesThat().resideInAPackage(root)
+                .as("Other modules only use " + module + ".api")
+                .allowEmptyShould(true);
+    }
 }

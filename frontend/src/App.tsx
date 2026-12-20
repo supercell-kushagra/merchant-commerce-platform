@@ -1,31 +1,49 @@
 import type { ReactNode } from 'react'
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router'
-import { AuthProvider, useAuth } from './auth/AuthContext'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from 'react-router'
+import { AuthProvider, useAuth, type Role } from './auth/AuthContext'
+import { AdminMerchantsPage } from './pages/AdminMerchantsPage'
 import { AuthPage } from './pages/AuthPage'
-import { HomePage } from './pages/HomePage'
+import { CatalogPage } from './pages/CatalogPage'
+import { MerchantDashboard } from './pages/MerchantDashboard'
+import { SellPage } from './pages/SellPage'
 
-function RequireAuth({ children }: { children: ReactNode }) {
+/** Client-side guard for convenience only; the server enforces every role check itself. */
+function RequireRole({ role, children }: { role: Role; children: ReactNode }) {
   const { user, loading } = useAuth()
   if (loading) {
     return <p className="mt-16 text-center text-slate-500">Loading…</p>
   }
-  return user ? children : <Navigate to="/login" replace />
+  if (!user) {
+    return <Navigate to="/login" replace />
+  }
+  return user.role === role ? children : <Navigate to="/" replace />
 }
 
 function Header() {
   const { user, logout } = useAuth()
+  const link = ({ isActive }: { isActive: boolean }) => (isActive ? 'font-medium text-slate-900' : 'text-slate-600 hover:text-slate-900')
   return (
     <header className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
-        <Link to="/" className="font-semibold">Merchant Commerce</Link>
-        {user && (
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-slate-600">{user.email}</span>
-            <button onClick={() => void logout()} className="rounded border border-slate-300 px-3 py-1">
-              Log out
-            </button>
-          </div>
-        )}
+        <nav className="flex items-center gap-5 text-sm">
+          <Link to="/" className="text-base font-semibold">Merchant Commerce</Link>
+          <NavLink to="/" end className={link}>Products</NavLink>
+          {user?.role === 'MERCHANT' && <NavLink to="/merchant" className={link}>My store</NavLink>}
+          {user?.role === 'ADMIN' && <NavLink to="/admin/merchants" className={link}>Merchants</NavLink>}
+        </nav>
+        <div className="flex items-center gap-3 text-sm">
+          {user ? (
+            <>
+              <span className="text-slate-600">{user.email}</span>
+              <button onClick={() => void logout()} className="rounded border border-slate-300 px-3 py-1">Log out</button>
+            </>
+          ) : (
+            <>
+              <Link to="/sell" className="text-slate-600 hover:text-slate-900">Sell with us</Link>
+              <Link to="/login" className="rounded border border-slate-300 px-3 py-1">Log in</Link>
+            </>
+          )}
+        </div>
       </div>
     </header>
   )
@@ -35,13 +53,16 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <div className="min-h-screen bg-slate-50 text-slate-900">
+        <div className="min-h-screen bg-slate-50 pb-16 text-slate-900">
           <Header />
           <main className="px-4">
             <Routes>
+              <Route path="/" element={<CatalogPage />} />
               <Route path="/login" element={<AuthPage mode="login" />} />
               <Route path="/register" element={<AuthPage mode="register" />} />
-              <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
+              <Route path="/sell" element={<SellPage />} />
+              <Route path="/merchant" element={<RequireRole role="MERCHANT"><MerchantDashboard /></RequireRole>} />
+              <Route path="/admin/merchants" element={<RequireRole role="ADMIN"><AdminMerchantsPage /></RequireRole>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>
