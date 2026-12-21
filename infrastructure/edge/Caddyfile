@@ -1,5 +1,5 @@
-# One block per project. Hostnames come from /srv/edge/.env, so switching to a real domain
-# means editing .env and restarting this container: no code change.
+# One block per project. Hostnames come from /srv/edge/.env, so moving to another domain means
+# editing .env and restarting this container: no code change.
 
 {$MARKETPLACE_HOST} {
 	encode zstd gzip
@@ -10,4 +10,15 @@
 		X-Frame-Options "DENY"
 	}
 	reverse_proxy merchant-commerce-web:80
+}
+
+# The bare domain will be the portfolio site. Until it exists, send visitors to the marketplace.
+# 302 (temporary) on purpose, so browsers don't remember it once the portfolio replaces it.
+{$ROOT_HOST}, www.{$ROOT_HOST} {
+	redir https://{$MARKETPLACE_HOST}{uri} 302
+}
+
+# The address used before the real domain existed: links already shared keep working.
+{$MARKETPLACE_OLD_HOST} {
+	redir https://{$MARKETPLACE_HOST}{uri} 301
 }
