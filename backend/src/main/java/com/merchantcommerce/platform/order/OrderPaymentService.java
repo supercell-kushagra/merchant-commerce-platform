@@ -10,8 +10,10 @@ import java.util.UUID;
 
 import com.merchantcommerce.platform.common.web.NotFoundException;
 import com.merchantcommerce.platform.inventory.api.StockLedger;
+import com.merchantcommerce.platform.order.api.OrderEvents;
 import com.merchantcommerce.platform.order.api.OrderPayments;
 import com.merchantcommerce.platform.order.api.PaymentGate;
+import com.merchantcommerce.platform.outbox.api.Outbox;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -27,8 +29,9 @@ class OrderPaymentService implements OrderPayments {
     private final Clock clock;
     private final Duration retryWindow;
     private final Duration merchantDecisionWindow;
+    private final Outbox outbox;
 
-    OrderPaymentService(JdbcClient jdbc, StockLedger stock, Clock clock,
+    OrderPaymentService(JdbcClient jdbc, StockLedger stock, Clock clock, Outbox outbox,
                         @Value("${app.payments.retry-window:PT15M}") Duration retryWindow,
                         @Value("${app.orders.merchant-decision-window:PT24H}") Duration merchantDecisionWindow) {
         this.jdbc = jdbc;
@@ -36,6 +39,7 @@ class OrderPaymentService implements OrderPayments {
         this.clock = clock;
         this.retryWindow = retryWindow;
         this.merchantDecisionWindow = merchantDecisionWindow;
+        this.outbox = outbox;
     }
 
     @Override
@@ -146,6 +150,8 @@ class OrderPaymentService implements OrderPayments {
             .param("deadline", Timestamp.from(now.plus(merchantDecisionWindow))).param("now", Timestamp.from(now))
             .param("id", orderId)
             .update();
+        outbox.append(OrderEvents.TOPIC, OrderEvents.AGGREGATE, orderId, OrderEvents.ORDER_PAID,
+                Map.of("customerOrderId", orderId, "fundingAttemptId", attemptId));
         return true;
     }
 

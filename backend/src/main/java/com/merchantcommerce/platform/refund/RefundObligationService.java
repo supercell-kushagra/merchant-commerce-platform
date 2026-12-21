@@ -2,9 +2,13 @@ package com.merchantcommerce.platform.refund;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import com.merchantcommerce.platform.outbox.api.Outbox;
+import com.merchantcommerce.platform.refund.api.RefundEvents;
 import com.merchantcommerce.platform.refund.api.RefundObligations;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,10 +25,12 @@ import org.springframework.transaction.annotation.Transactional;
 class RefundObligationService implements RefundObligations {
 
     private final JdbcClient jdbc;
+    private final Outbox outbox;
     private final Clock clock;
 
-    RefundObligationService(JdbcClient jdbc, Clock clock) {
+    RefundObligationService(JdbcClient jdbc, Outbox outbox, Clock clock) {
         this.jdbc = jdbc;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -33,15 +39,20 @@ class RefundObligationService implements RefundObligations {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean openForNonFundingCapture(UUID paymentAttemptId, UUID customerOrderId, long amountPaise) {
         openCapacity(paymentAttemptId, amountPaise);
-        return jdbc.sql("""
+        UUID obligationId = UUID.randomUUID();
+        boolean created = jdbc.sql("""
                 INSERT INTO refund_obligation (id, trigger_type, trigger_id, payment_attempt_id, customer_order_id, amount_paise,
                                                status, created_at, next_attempt_at)
                 VALUES (:id, 'NON_FUNDING_CAPTURE', :attempt, :attempt, :order, :amount, 'OUTSTANDING', :now, :now)
                 ON CONFLICT (trigger_type, trigger_id) DO NOTHING
                 """)
-            .param("id", UUID.randomUUID()).param("attempt", paymentAttemptId).param("order", customerOrderId)
+            .param("id", obligationId).param("attempt", paymentAttemptId).param("order", customerOrderId)
             .param("amount", amountPaise).param("now", Timestamp.from(clock.instant()))
             .update() == 1;
+        if (created) {
+            opened(obligationId, "NON_FUNDING_CAPTURE", customerOrderId, null, amountPaise);
+        }
+        return created;
     }
 
     @Override
@@ -53,16 +64,32 @@ class RefundObligationService implements RefundObligations {
         }
         openCapacity(fundingAttemptId, fundingCapturePaise);
         // ON CONFLICT with no target: either unique key (trigger, or one-per-merchant-order) makes a repeat a no-op.
-        return jdbc.sql("""
+        UUID obligationId = UUID.randomUUID();
+        boolean created = jdbc.sql("""
                 INSERT INTO refund_obligation (id, trigger_type, trigger_id, payment_attempt_id, customer_order_id,
                                                merchant_order_id, amount_paise, status, created_at, next_attempt_at)
                 VALUES (:id, :trigger, :mo, :attempt, :order, :mo, :amount, 'OUTSTANDING', :now, :now)
                 ON CONFLICT DO NOTHING
                 """)
-            .param("id", UUID.randomUUID()).param("trigger", trigger.name()).param("mo", merchantOrderId)
+            .param("id", obligationId).param("trigger", trigger.name()).param("mo", merchantOrderId)
             .param("attempt", fundingAttemptId).param("order", customerOrderId).param("amount", amountPaise)
             .param("now", Timestamp.from(clock.instant()))
             .update() == 1;
+        if (created) {
+            opened(obligationId, trigger.name(), customerOrderId, merchantOrderId, amountPaise);
+        }
+        return created;
+    }
+
+    /** Only when this call created it: a repeated trigger publishes nothing. */
+    private void opened(UUID obligationId, String trigger, UUID customerOrderId, UUID merchantOrderId, long amountPaise) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("obligationId", obligationId);
+        payload.put("customerOrderId", customerOrderId);
+        payload.put("merchantOrderId", merchantOrderId);
+        payload.put("trigger", trigger);
+        payload.put("amountPaise", amountPaise);
+        outbox.append(RefundEvents.TOPIC, RefundEvents.AGGREGATE, obligationId, RefundEvents.OBLIGATION_OPENED, payload);
     }
 
     @Override

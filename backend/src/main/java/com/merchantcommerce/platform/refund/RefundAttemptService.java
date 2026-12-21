@@ -4,7 +4,9 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -13,6 +15,9 @@ import com.merchantcommerce.platform.audit.api.AuditLog;
 import com.merchantcommerce.platform.common.retry.Backoff;
 import com.merchantcommerce.platform.common.web.ConflictException;
 import com.merchantcommerce.platform.common.web.NotFoundException;
+import com.merchantcommerce.platform.outbox.api.Outbox;
+import com.merchantcommerce.platform.outbox.api.ProcessedEvents;
+import com.merchantcommerce.platform.refund.api.RefundEvents;
 import com.merchantcommerce.platform.refund.api.RefundGateway.Result;
 
 import org.slf4j.Logger;
@@ -44,7 +49,7 @@ class RefundAttemptService {
     record Started(UUID attemptId, UUID obligationId, UUID paymentAttemptId, long amountPaise) {
     }
 
-    private record LockedObligation(UUID id, String status, UUID paymentAttemptId, long amountPaise,
+    private record LockedObligation(UUID id, String status, UUID customerOrderId, UUID paymentAttemptId, long amountPaise,
                                     Instant nextAttemptAt, Instant escalatedAt) {
     }
 
@@ -54,6 +59,8 @@ class RefundAttemptService {
 
     private final JdbcClient jdbc;
     private final AuditLog audit;
+    private final Outbox outbox;
+    private final ProcessedEvents processed;
     private final Clock clock;
     private final int maxAttempts;
     private final Duration retryBase;
@@ -61,7 +68,7 @@ class RefundAttemptService {
     private final Duration checkBase;
     private final Duration checkCap;
 
-    RefundAttemptService(JdbcClient jdbc, AuditLog audit, Clock clock,
+    RefundAttemptService(JdbcClient jdbc, AuditLog audit, Outbox outbox, ProcessedEvents processed, Clock clock,
                          @Value("${app.refunds.max-attempts:5}") int maxAttempts,
                          @Value("${app.refunds.retry-base:PT30S}") Duration retryBase,
                          @Value("${app.refunds.retry-cap:PT30M}") Duration retryCap,
@@ -69,6 +76,8 @@ class RefundAttemptService {
                          @Value("${app.refunds.check-cap:PT10M}") Duration checkCap) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.outbox = outbox;
+        this.processed = processed;
         this.clock = clock;
         this.maxAttempts = maxAttempts;
         this.retryBase = retryBase;
@@ -85,6 +94,29 @@ class RefundAttemptService {
      */
     @Transactional
     Optional<Started> startIfDue(UUID obligationId) {
+        return startIfDueLocked(obligationId);
+    }
+
+    /**
+     * The Kafka consumer's start: records the event as processed in the same transaction, so a
+     * redelivered event starts nothing. An over-limit obligation is escalated here rather than thrown,
+     * so the event is still recorded and not retried into the dead-letter topic.
+     */
+    @Transactional
+    Optional<Started> startForEvent(String consumer, UUID eventId, UUID obligationId) {
+        if (!processed.firstTime(consumer, eventId)) {
+            return Optional.empty();
+        }
+        try {
+            return startIfDueLocked(obligationId);
+        } catch (RefundLimitExceededException e) {
+            log.error("Refund obligation {} would exceed its payment's refund limit: escalated. {}", obligationId, e.getMessage());
+            escalate(obligationId, clock.instant());
+            return Optional.empty();
+        }
+    }
+
+    private Optional<Started> startIfDueLocked(UUID obligationId) {
         Optional<LockedObligation> found = lockObligation(obligationId);
         if (found.isEmpty()) {
             return Optional.empty();
@@ -167,6 +199,7 @@ class RefundAttemptService {
                 .param("now", Timestamp.from(now)).param("id", attemptId).update();
             jdbc.sql("UPDATE refund_obligation SET status = 'REFUNDED', refunded_at = :now WHERE id = :id")
                 .param("now", Timestamp.from(now)).param("id", attempt.obligationId()).update();
+            publish(attempt.obligationId(), RefundEvents.REFUNDED, Map.of("refundAttemptId", attemptId));
             return true;
         }
         jdbc.sql("UPDATE refund_attempt SET status = 'FAILED', failure_reason = :reason, completed_at = :now WHERE id = :id")
@@ -182,6 +215,8 @@ class RefundAttemptService {
         Instant next = now.plus(Backoff.next(failures - 1, retryBase, retryCap, ThreadLocalRandom.current()));
         jdbc.sql("UPDATE refund_obligation SET next_attempt_at = :next WHERE id = :id")
             .param("next", Timestamp.from(next)).param("id", attempt.obligationId()).update();
+        publish(attempt.obligationId(), RefundEvents.ATTEMPT_FAILED,
+                Map.of("refundAttemptId", attemptId, "failedAttempts", failures, "reason", truncate(result.failureReason())));
         if (failures >= maxAttempts && escalate(attempt.obligationId(), now)) {
             log.warn("Refund obligation {} failed {} times: escalated, no more automatic attempts", attempt.obligationId(), failures);
         }
@@ -293,12 +328,12 @@ class RefundAttemptService {
 
     private Optional<LockedObligation> lockObligation(UUID obligationId) {
         return jdbc.sql("""
-                SELECT id, status, payment_attempt_id, amount_paise, next_attempt_at, escalated_at
+                SELECT id, status, customer_order_id, payment_attempt_id, amount_paise, next_attempt_at, escalated_at
                 FROM refund_obligation WHERE id = :id FOR UPDATE
                 """)
             .param("id", obligationId)
             .query((rs, i) -> new LockedObligation(rs.getObject("id", UUID.class), rs.getString("status"),
-                    rs.getObject("payment_attempt_id", UUID.class), rs.getLong("amount_paise"),
+                    rs.getObject("customer_order_id", UUID.class), rs.getObject("payment_attempt_id", UUID.class), rs.getLong("amount_paise"),
                     rs.getTimestamp("next_attempt_at").toInstant(),
                     rs.getTimestamp("escalated_at") == null ? null : rs.getTimestamp("escalated_at").toInstant()))
             .optional();
@@ -334,9 +369,29 @@ class RefundAttemptService {
     }
 
     private boolean escalate(UUID obligationId, Instant now) {
-        return jdbc.sql("UPDATE refund_obligation SET escalated_at = :now WHERE id = :id AND escalated_at IS NULL AND status = 'OUTSTANDING'")
+        boolean escalated = jdbc.sql("UPDATE refund_obligation SET escalated_at = :now WHERE id = :id AND escalated_at IS NULL AND status = 'OUTSTANDING'")
                 .param("now", Timestamp.from(now)).param("id", obligationId)
                 .update() == 1;
+        if (escalated) {
+            publish(obligationId, RefundEvents.ESCALATED, Map.of());
+        }
+        return escalated;
+    }
+
+    /** Every refund event carries the obligation, its order and amount, plus event-specific fields. */
+    private void publish(UUID obligationId, String eventType, Map<String, ?> extra) {
+        Map<String, Object> payload = jdbc.sql("SELECT customer_order_id, amount_paise FROM refund_obligation WHERE id = :id")
+                .param("id", obligationId)
+                .query((rs, i) -> {
+                    Map<String, Object> base = new LinkedHashMap<>();
+                    base.put("obligationId", obligationId);
+                    base.put("customerOrderId", rs.getObject("customer_order_id", UUID.class));
+                    base.put("amountPaise", rs.getLong("amount_paise"));
+                    return base;
+                })
+                .single();
+        payload.putAll(extra);
+        outbox.append(RefundEvents.TOPIC, RefundEvents.AGGREGATE, obligationId, eventType, payload);
     }
 
     private static boolean isUnresolved(String status) {

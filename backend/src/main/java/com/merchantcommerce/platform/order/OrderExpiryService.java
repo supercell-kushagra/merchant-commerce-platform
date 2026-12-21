@@ -4,9 +4,12 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.merchantcommerce.platform.inventory.api.StockLedger;
+import com.merchantcommerce.platform.order.api.OrderEvents;
+import com.merchantcommerce.platform.outbox.api.Outbox;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -22,11 +25,13 @@ class OrderExpiryService {
     private final JdbcClient jdbc;
     private final StockLedger stock;
     private final Clock clock;
+    private final Outbox outbox;
 
-    OrderExpiryService(JdbcClient jdbc, StockLedger stock, Clock clock) {
+    OrderExpiryService(JdbcClient jdbc, StockLedger stock, Clock clock, Outbox outbox) {
         this.jdbc = jdbc;
         this.stock = stock;
         this.clock = clock;
+        this.outbox = outbox;
     }
 
     @Transactional(readOnly = true)
@@ -66,6 +71,8 @@ class OrderExpiryService {
         jdbc.sql("UPDATE order_merchant_order SET status = 'EXPIRED', updated_at = :at WHERE customer_order_id = :id AND status = 'UNFUNDED'")
             .param("at", at).param("id", orderId).update();
         stock.release(orderId);
+        outbox.append(OrderEvents.TOPIC, OrderEvents.AGGREGATE, orderId, OrderEvents.ORDER_EXPIRED,
+                Map.of("customerOrderId", orderId));
         return true;
     }
 }

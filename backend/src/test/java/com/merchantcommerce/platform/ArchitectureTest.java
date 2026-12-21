@@ -57,6 +57,27 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule otherModulesOnlyUseTheRefundApiPackage = onlyApiOf("refund");
 
+    @ArchTest
+    static final ArchRule otherModulesOnlyUseTheOutboxApiPackage = onlyApiOf("outbox");
+
+    /** ops is a read model built from events: nothing may depend on it. */
+    @ArchTest
+    static final ArchRule nothingDependsOnOps = noClasses()
+            .that().resideOutsideOfPackage("com.merchantcommerce.platform.ops..")
+            .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.ops..");
+
+    /** The outbox is infrastructure every module writes to: it must not know any of them. */
+    @ArchTest
+    static final ArchRule outboxDependsOnNoBusinessModule = noClasses()
+            .that().resideInAPackage("com.merchantcommerce.platform.outbox..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "com.merchantcommerce.platform.identity..", "com.merchantcommerce.platform.merchant..",
+                    "com.merchantcommerce.platform.catalog..", "com.merchantcommerce.platform.inventory..",
+                    "com.merchantcommerce.platform.cart..", "com.merchantcommerce.platform.order..",
+                    "com.merchantcommerce.platform.checkout..", "com.merchantcommerce.platform.payment..",
+                    "com.merchantcommerce.platform.paymentsim..", "com.merchantcommerce.platform.refund..",
+                    "com.merchantcommerce.platform.ops..");
+
     /** The simulator plays an external provider: nothing may call it except through the gateway ports. */
     @ArchTest
     static final ArchRule nothingDependsOnThePaymentSimulator = noClasses()

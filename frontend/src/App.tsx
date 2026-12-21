@@ -3,6 +3,7 @@ import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from 'react-rou
 import { AuthProvider, useAuth, type Role } from './auth/AuthContext'
 import { AdminMerchantsPage } from './pages/AdminMerchantsPage'
 import { AdminOrdersPage } from './pages/AdminOrdersPage'
+import { AdminEventsPage } from './pages/AdminEventsPage'
 import { AdminRefundsPage } from './pages/AdminRefundsPage'
 import { AuthPage } from './pages/AuthPage'
 import { CartPage } from './pages/CartPage'
@@ -38,6 +39,7 @@ function Header() {
           {user?.role === 'ADMIN' && <NavLink to="/admin/merchants" className={link}>Merchants</NavLink>}
           {user?.role === 'ADMIN' && <NavLink to="/admin/orders" className={link}>Orders</NavLink>}
           {user?.role === 'ADMIN' && <NavLink to="/admin/refunds" className={link}>Refunds</NavLink>}
+          {user?.role === 'ADMIN' && <NavLink to="/admin/events" className={link}>Events</NavLink>}
         </nav>
         <div className="flex items-center gap-3 text-sm">
           {user ? (
@@ -76,6 +78,7 @@ export default function App() {
               <Route path="/admin/merchants" element={<RequireRole role="ADMIN"><AdminMerchantsPage /></RequireRole>} />
               <Route path="/admin/orders" element={<RequireRole role="ADMIN"><AdminOrdersPage /></RequireRole>} />
               <Route path="/admin/refunds" element={<RequireRole role="ADMIN"><AdminRefundsPage /></RequireRole>} />
+              <Route path="/admin/events" element={<RequireRole role="ADMIN"><AdminEventsPage /></RequireRole>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>

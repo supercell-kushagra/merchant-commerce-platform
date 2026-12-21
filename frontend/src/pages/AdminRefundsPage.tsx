@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '../api/client'
 import { formatPaise } from '../lib/money'
+import { OrderActivity } from '../orders/OrderActivity'
 
 type Attempt = {
   id: string
@@ -35,6 +36,7 @@ export function AdminRefundsPage() {
   const [obligations, setObligations] = useState<Obligation[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
 
   const load = useCallback(() => {
     api<Obligation[]>(`/api/admin/refunds?status=${view}`)
@@ -95,6 +97,9 @@ export function AdminRefundsPage() {
                       Check with provider
                     </button>
                   )}
+                  <button onClick={() => setOpen(open === o.id ? null : o.id)} className="text-sm underline">
+                    {open === o.id ? 'Hide activity' : 'Activity'}
+                  </button>
                   {o.status === 'OUTSTANDING' && !unresolved && (
                     <button disabled={busy === o.id} onClick={() => void act(o, 'retries')} className="rounded bg-slate-900 px-3 py-1 text-sm text-white disabled:opacity-50">
                       Retry now
@@ -102,6 +107,11 @@ export function AdminRefundsPage() {
                   )}
                 </div>
               </div>
+              {open === o.id && (
+                <div className="mt-2 rounded bg-slate-50 p-2">
+                  <OrderActivity customerOrderId={o.customerOrderId} />
+                </div>
+              )}
               {o.attempts.length > 0 && (
                 <ol className="mt-2 space-y-0.5 text-xs text-slate-600">
                   {o.attempts.map((a, i) => (

@@ -152,6 +152,14 @@ Competing operations take `SELECT … FOR UPDATE` on the serialization row, re-c
 - **Schema evolution:** JSON, additive changes only, consumers ignore unknown fields. A breaking change gets a new `schemaVersion` (or a new topic). No schema registry in the MVP.
 - **Not used:** Kafka transactions / exactly-once. They do not cover PostgreSQL; the idempotent consumer does.
 
+**Implemented 2026-12-21 (outbox slice):**
+- Module `outbox`: `Outbox.append` (mandatory transaction), `ProcessedEvents.firstTime` and `EventEnvelope` in `outbox.api`; tables `outbox_event`, `outbox_processed_event`, `outbox_dead_letter` (V22). ArchUnit: the outbox knows no business module.
+- **Relay** (`OutboxRelay`, every 1 s): one instance at a time via `pg_try_advisory_xact_lock`; rows in insertion order, keyed by aggregate ID; a failed row holds back only later rows of the same aggregate and retries with backoff (1 s doubling, cap 1 min); producer `acks=all`, idempotent, bounded timeouts. Published rows are deleted after 7 days.
+- **Topics:** `order.customer-order.v1` (ORDER_PAID, ORDER_EXPIRED, MERCHANT_ORDER_ACCEPTED/REJECTED/SHIPPED/DELIVERED/CANCELLED) and `refund.obligation.v1` (REFUND_OBLIGATION_OPENED, REFUND_ATTEMPT_FAILED, REFUND_SUCCEEDED, REFUND_ESCALATED), 3 partitions each, created at start-up by their owning modules, plus `<topic>.DLT`. Payment events are not published yet: no consumer needs them.
+- **Consumers:** `refund-executor` (starts the refund attempt in the same transaction that records the event as processed) and `ops-order-activity` (module `ops`, an admin timeline per order, V23; nothing may depend on `ops`). On failure: 3 retries with exponential backoff, then `<topic>.DLT` (named explicitly: Spring Kafka 4's default suffix is `-dlt`); malformed envelopes skip the retries. `DeadLetterRecorder` copies dead letters into the database.
+- **Visibility:** `/api/admin/events` and metrics `outbox_backlog`, `outbox_oldest_unpublished_seconds`, `events_dead_letters`.
+- **Deferred:** `correlationId` in the envelope (arrives with tracing); replaying dead letters (admins can see them, not resend them).
+
 ---
 
 ## 7. Reliability

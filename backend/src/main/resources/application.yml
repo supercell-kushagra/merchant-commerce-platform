@@ -13,6 +13,22 @@ spring:
     enabled: true
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # The outbox relay marks an event published only after every in-sync replica has it; the
+      # idempotent producer stops a retried send from writing a duplicate.
+      acks: all
+      properties:
+        enable.idempotence: true
+        # Fail fast instead of hanging the relay when Kafka is down; the relay retries with backoff.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+    consumer:
+      # A new consumer group starts from the beginning of the topic, so it never skips events.
+      auto-offset-reset: earliest
+    listener:
+      # Commit each record's offset after the listener returns: at-least-once, made safe by idempotent consumers.
+      ack-mode: record
   session:
     timeout: 8h
     jdbc:

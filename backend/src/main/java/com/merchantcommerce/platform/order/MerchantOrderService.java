@@ -15,6 +15,8 @@ import com.merchantcommerce.platform.common.web.ConflictException;
 import com.merchantcommerce.platform.common.web.NotFoundException;
 import com.merchantcommerce.platform.inventory.api.StockLedger;
 import com.merchantcommerce.platform.merchant.api.MerchantDirectory;
+import com.merchantcommerce.platform.order.api.OrderEvents;
+import com.merchantcommerce.platform.outbox.api.Outbox;
 import com.merchantcommerce.platform.refund.api.RefundObligations;
 import com.merchantcommerce.platform.refund.api.RefundObligations.MerchantOrderTrigger;
 
@@ -50,15 +52,17 @@ class MerchantOrderService {
     private final RefundObligations refunds;
     private final AuditLog audit;
     private final MerchantDirectory merchants;
+    private final Outbox outbox;
     private final Clock clock;
 
     MerchantOrderService(JdbcClient jdbc, StockLedger stock, RefundObligations refunds, AuditLog audit,
-                         MerchantDirectory merchants, Clock clock) {
+                         MerchantDirectory merchants, Outbox outbox, Clock clock) {
         this.jdbc = jdbc;
         this.stock = stock;
         this.refunds = refunds;
         this.audit = audit;
         this.merchants = merchants;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -103,7 +107,8 @@ class MerchantOrderService {
         }
         close(mo, "REJECTED", "DEADLINE", MerchantOrderTrigger.DEADLINE_REJECTION, null,
                 "Returned: merchant did not respond by the deadline", now);
-        refreshCustomerOrderStatus(mo.customerOrderId(), now);
+        String customerStatus = refreshCustomerOrderStatus(mo.customerOrderId(), now);
+        publish(mo, OrderEvents.MERCHANT_ORDER_REJECTED, "REJECTED", "DEADLINE", customerStatus);
         return true;
     }
 
@@ -162,8 +167,29 @@ class MerchantOrderService {
                         "Returned: administrator cancelled the order", now);
             }
         }
-        refreshCustomerOrderStatus(mo.customerOrderId(), now);
+        String customerStatus = refreshCustomerOrderStatus(mo.customerOrderId(), now);
+        switch (action) {
+            case ACCEPT -> publish(mo, OrderEvents.MERCHANT_ORDER_ACCEPTED, "ACCEPTED", null, customerStatus);
+            case REJECT -> publish(mo, OrderEvents.MERCHANT_ORDER_REJECTED, "REJECTED", "MERCHANT", customerStatus);
+            case SHIP -> publish(mo, OrderEvents.MERCHANT_ORDER_SHIPPED, "SHIPPED", null, customerStatus);
+            case DELIVER -> publish(mo, OrderEvents.MERCHANT_ORDER_DELIVERED, "DELIVERED", null, customerStatus);
+            case CANCEL -> publish(mo, OrderEvents.MERCHANT_ORDER_CANCELLED, "CANCELLED", null, customerStatus);
+        }
         return true;
+    }
+
+    /** In the same transaction as the change: the event exists exactly when the change committed. */
+    private void publish(Locked mo, String eventType, String status, String rejectionReason, String customerOrderStatus) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("customerOrderId", mo.customerOrderId());
+        payload.put("merchantOrderId", mo.id());
+        payload.put("merchantId", mo.merchantId());
+        payload.put("status", status);
+        payload.put("customerOrderStatus", customerOrderStatus);
+        if (rejectionReason != null) {
+            payload.put("rejectionReason", rejectionReason);
+        }
+        outbox.append(OrderEvents.TOPIC, OrderEvents.AGGREGATE, mo.customerOrderId(), eventType, payload);
     }
 
     private void requireDecidable(Locked mo, Instant now) {
@@ -194,12 +220,14 @@ class MerchantOrderService {
                 mo.fundingCapturePaise());
     }
 
-    private void refreshCustomerOrderStatus(UUID customerOrderId, Instant now) {
+    private String refreshCustomerOrderStatus(UUID customerOrderId, Instant now) {
         List<String> statuses = jdbc.sql("SELECT status FROM order_merchant_order WHERE customer_order_id = :id")
                 .param("id", customerOrderId).query(String.class).list();
+        String status = CustomerOrderStatus.of(statuses);
         jdbc.sql("UPDATE order_customer_order SET status = :status, updated_at = :now WHERE id = :id")
-            .param("status", CustomerOrderStatus.of(statuses)).param("now", Timestamp.from(now)).param("id", customerOrderId)
+            .param("status", status).param("now", Timestamp.from(now)).param("id", customerOrderId)
             .update();
+        return status;
     }
 
     /**
