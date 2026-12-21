@@ -55,4 +55,13 @@ public interface StockLedger {
 
     /** Expiry: gives back the order's ACTIVE reservation, whichever it is. Exactly once; false if none. */
     boolean release(UUID customerOrderId);
+
+    /**
+     * A rejected or cancelled merchant order: its sold units go back on the shelf (on_hand increases),
+     * recorded as RETURN movements with who and why (PRD AC15, AC22). Exactly once per merchant order;
+     * a repeat does nothing and returns false.
+     *
+     * @param quantities product ID → quantity sold in that merchant order
+     */
+    boolean returnStock(UUID merchantOrderId, Map<UUID, Integer> quantities, UUID actorUserId, String reason);
 }

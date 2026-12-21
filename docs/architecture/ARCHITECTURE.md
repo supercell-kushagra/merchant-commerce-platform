@@ -92,7 +92,7 @@ everyone ──► identity (current user), audit, platform
 ```
 
 - The merchant → user link lives in `merchant` (`merchant_merchant.owner_user_id`), not in `identity`: identity is depended on by every module, so it must not depend on `merchant`. (Changed from the first draft on 2026-12-21.)
-- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order, payment`; `order ──► inventory (reserve hand-over, consume, release), merchant (store names)`; `payment ──► order, refund, audit`; `paymentsim ──► payment.api` (implements the port). ArchUnit enforces that `order` never depends on `payment` and that nothing depends on `paymentsim`.
+- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order, payment`; `order ──► inventory (reserve hand-over, consume, release), merchant (store names)`; `payment ──► order, refund, audit`; `paymentsim ──► payment.api` (implements the port). Merchant slice: `order ──► inventory (return stock), refund (obligation for a rejected or cancelled merchant order), audit (admin cancellation)`. ArchUnit enforces that `order` never depends on `payment` and that nothing depends on `paymentsim`.
 - `checkout` also orchestrates T2 (start/retry payment) at `POST /api/orders/{id}/payment-attempts`, with its own key table `checkout_payment_attempt_key`.
 - No database foreign keys between modules' tables; references across modules are plain IDs, checked in code.
 - `order` never calls `payment`. `payment` informs `order` of attempt changes through `order`'s API, and `order` keeps its own copy of the current attempt's status.
@@ -113,7 +113,7 @@ Each row is **one local PostgreSQL transaction**. "→ outbox" means an event ro
 | T2 | Start attempt / retry | Idempotency record; lock customer order; reject if `EXPIRED`, or an attempt is in progress or UNKNOWN; retry re-reserves all items; create attempt (in progress). **Provider call happens after commit.** |
 | T3 | Provider callback or result | Insert into webhook inbox (duplicates rejected by unique key); transition attempt; then **funding capture**: lock customer order, mark funded, consume reservation, activate merchant orders with snapshotted deadlines → outbox; or **non-funding capture**: create refund obligation, create alert, release any reservation still attached; or **definitive failure**: release reservation, open 15-minute retry window |
 | T4 | Expiry job (one order) | Lock customer order; re-check condition; expire; release reservation; mark unfunded merchant orders terminal → outbox |
-| T5 | Merchant-order transition | Lock merchant order; transition; for rejection, deadline rejection or admin cancellation: return stock, create refund obligation, audit record if admin → outbox |
+| T5 | Merchant-order transition | Lock customer order, then merchant order (same order as T3; the customer order lock also keeps its derived status correct when two merchants act at once); transition; for rejection, deadline rejection or admin cancellation: return stock, create refund obligation, audit record if admin → outbox |
 | T6 | Refund attempt start | Lock obligation and the funding attempt's refund capacity; check no attempt in progress or UNKNOWN; reserve capacity; create attempt. **Provider call happens after commit.** |
 | T7 | Refund outcome / reconciliation | Transition attempt; close obligation, or release capacity and schedule retry, or escalate → outbox |
 

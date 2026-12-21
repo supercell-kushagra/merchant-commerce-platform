@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, ApiError } from '../api/client'
 import { formatPaise } from '../lib/money'
+import { MERCHANT_ORDER_LABEL } from '../orders/merchantOrders'
 
 type OrderSummary = {
   id: string
@@ -26,10 +27,17 @@ type Order = OrderSummary & { merchantOrders: MerchantOrder[] }
 const STATUS_LABEL: Record<string, string> = {
   PENDING_PAYMENT: 'Awaiting payment',
   PROCESSING: 'Paid',
+  PARTIALLY_FULFILLED: 'Partly delivered',
+  PARTIALLY_COMPLETED: 'Partly delivered, rest refunded',
+  COMPLETED: 'Delivered',
+  CANCELLED: 'Cancelled and refunded',
   EXPIRED: 'Expired',
   UNFUNDED: 'Waiting for payment',
-  PENDING_DECISION: 'Waiting for the seller to accept',
+  ...MERCHANT_ORDER_LABEL,
 }
+
+/** Paid order statuses (PRD section 8): the payment notice is no longer relevant for any of them. */
+const PAID = ['PROCESSING', 'PARTIALLY_FULFILLED', 'PARTIALLY_COMPLETED', 'COMPLETED', 'CANCELLED']
 
 /** Simulator test cards (see backend paymentsim/Scenario.java). Never real card numbers. */
 const TEST_CARDS = [
@@ -119,7 +127,7 @@ export function OrderDetailPage() {
             <span className="font-medium">{mo.merchantName}</span>
             <span className="text-slate-500">
               {label(mo.status)}
-              {mo.decisionDeadline && ` (by ${new Date(mo.decisionDeadline).toLocaleString('en-IN')})`}
+              {mo.status === 'PENDING_DECISION' && mo.decisionDeadline && ` (by ${new Date(mo.decisionDeadline).toLocaleString('en-IN')})`}
             </span>
           </h2>
           <ul className="divide-y divide-slate-200">
@@ -154,6 +162,11 @@ function PaymentStatus({ order }: { order: Order }) {
   }
   if (order.status === 'PROCESSING') {
     return <Notice tone="green">Payment received. Each seller now accepts or rejects their part of the order.</Notice>
+  }
+  if (PAID.includes(order.status)) {
+    return order.merchantOrders.some((mo) => mo.status === 'REJECTED' || mo.status === 'CANCELLED') ? (
+      <Notice tone="slate">Parts of this order that a seller rejected or that were cancelled are refunded in full.</Notice>
+    ) : null
   }
   switch (order.paymentStatus) {
     case 'IN_PROGRESS':

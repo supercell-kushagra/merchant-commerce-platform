@@ -12,4 +12,16 @@ public interface RefundObligations {
      * @return true if this call created the obligation
      */
     boolean openForNonFundingCapture(UUID paymentAttemptId, UUID customerOrderId, long amountPaise);
+
+    enum MerchantOrderTrigger { MERCHANT_REJECTION, DEADLINE_REJECTION, ADMIN_CANCELLATION }
+
+    /**
+     * A funded merchant order was rejected or cancelled: its full subtotal is owed back, attributed to
+     * the attempt that funded the order (PRD rule 13). Exactly one obligation per merchant order.
+     * Runs inside the caller's transaction.
+     *
+     * @return true if this call created the obligation
+     */
+    boolean openForMerchantOrder(MerchantOrderTrigger trigger, UUID merchantOrderId, UUID customerOrderId,
+                                 UUID fundingAttemptId, long amountPaise);
 }

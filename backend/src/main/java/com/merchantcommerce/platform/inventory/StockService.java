@@ -168,6 +168,29 @@ class StockService implements StockLedger {
                 .orElse(false);
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean returnStock(UUID merchantOrderId, Map<UUID, Integer> quantities, UUID actorUserId, String reason) {
+        Instant now = clock.instant();
+        int claimed = jdbc.sql("INSERT INTO inventory_return (merchant_order_id, created_at) VALUES (:id, :now) ON CONFLICT DO NOTHING")
+                .param("id", merchantOrderId).param("now", Timestamp.from(now))
+                .update();
+        if (claimed == 0) {
+            return false;
+        }
+        Map<UUID, Integer> inLockOrder = new TreeMap<>(quantities);
+        for (Map.Entry<UUID, Integer> line : inLockOrder.entrySet()) {
+            Stock stock = stocks.findForUpdate(line.getKey())
+                    .orElseThrow(() -> new IllegalStateException("Stock row missing for product " + line.getKey()));
+            stock.adjust(line.getValue(), now);
+        }
+        stocks.flush();
+        for (Map.Entry<UUID, Integer> line : inLockOrder.entrySet()) {
+            recordMovement(line.getKey(), "RETURN", line.getValue(), 0, reason, actorUserId, now);
+        }
+        return true;
+    }
+
     /** {@code column} is one of two fixed names above, never user input. */
     private Optional<UUID> lockActive(String column, UUID value) {
         return jdbc.sql("SELECT id FROM inventory_reservation WHERE " + column + " = :value AND status = 'ACTIVE' FOR UPDATE")

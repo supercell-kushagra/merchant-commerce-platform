@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
 import { formatPaise, paiseToRupeeInput, parseRupees } from '../lib/money'
+import { MerchantOrdersSection } from './MerchantOrdersSection'
 
 type Store = { id: string; name: string; status: 'PENDING' | 'ACTIVE' | 'SUSPENDED' }
 
@@ -169,6 +170,8 @@ export function MerchantDashboard() {
         )}
         {error && <p className="mt-2 text-red-600" role="alert">{error}</p>}
       </div>
+
+      <MerchantOrdersSection onStockChanged={() => void load()} />
 
       <section className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="mb-3 font-medium">Add a product</h2>

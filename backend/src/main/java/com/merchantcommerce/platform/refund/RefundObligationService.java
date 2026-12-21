@@ -35,4 +35,21 @@ class RefundObligationService implements RefundObligations {
             .param("amount", amountPaise).param("now", Timestamp.from(clock.instant()))
             .update() == 1;
     }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean openForMerchantOrder(MerchantOrderTrigger trigger, UUID merchantOrderId, UUID customerOrderId,
+                                        UUID fundingAttemptId, long amountPaise) {
+        // ON CONFLICT with no target: either unique key (trigger, or one-per-merchant-order) makes a repeat a no-op.
+        return jdbc.sql("""
+                INSERT INTO refund_obligation (id, trigger_type, trigger_id, payment_attempt_id, customer_order_id,
+                                               merchant_order_id, amount_paise, status, created_at)
+                VALUES (:id, :trigger, :mo, :attempt, :order, :mo, :amount, 'OUTSTANDING', :now)
+                ON CONFLICT DO NOTHING
+                """)
+            .param("id", UUID.randomUUID()).param("trigger", trigger.name()).param("mo", merchantOrderId)
+            .param("attempt", fundingAttemptId).param("order", customerOrderId).param("amount", amountPaise)
+            .param("now", Timestamp.from(clock.instant()))
+            .update() == 1;
+    }
 }
