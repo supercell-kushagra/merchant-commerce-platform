@@ -64,13 +64,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Build the backend image into the local Docker engine first, prove it starts, then push it.
       - uses: docker/build-push-action@v7
         with:
           context: backend
-          push: true
+          load: true
           tags: ghcr.io/${{ github.repository_owner }}/merchant-commerce-backend:${{ github.sha }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
+      # Tests run on the JDK; production runs this image's JRE. Start it with the production compose
+      # file against an empty database before anything is pushed (handbook Bug 5).
+      - name: Start-up check of the backend image
+        run: infrastructure/startup-check.sh ${{ github.sha }}
+      - name: Push the backend image
+        run: docker push ghcr.io/${{ github.repository_owner }}/merchant-commerce-backend:${{ github.sha }}
       - uses: docker/build-push-action@v7
         with:
           context: frontend

@@ -66,7 +66,7 @@ With the GitHub CLI: `gh secret set DEPLOY_SSH_KEY --env production < ~/.ssh/mer
 
 Push to `main`. CI runs the tests, then:
 
-1. `images`: builds both images on an ARM runner and pushes them as `:<commit-sha>`.
+1. `images`: builds both images on an ARM runner. Before pushing, `infrastructure/startup-check.sh` starts the new backend image with the production compose file against an empty PostgreSQL and Kafka and waits for `/actuator/health`; an image that can't start is never pushed or deployed. Then both images are pushed as `:<commit-sha>`.
 2. `deploy`: copies `compose.prod.yaml` and `deploy.sh` to the server, logs the server in to the registry with the job's short-lived token, runs `deploy.sh <commit-sha>`, logs out, and checks `https://PUBLIC_HOST/actuator/health`.
 
 Database migrations run automatically when the backend starts (Flyway). A migration that fails stops the new backend from starting, and the health check fails the deploy.
