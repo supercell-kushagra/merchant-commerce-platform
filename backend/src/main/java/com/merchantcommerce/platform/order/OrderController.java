@@ -9,6 +9,7 @@ import com.merchantcommerce.platform.order.OrderService.LineView;
 import com.merchantcommerce.platform.order.OrderService.MerchantOrderView;
 import com.merchantcommerce.platform.order.OrderService.OrderView;
 import com.merchantcommerce.platform.order.api.OrderSummary;
+import com.merchantcommerce.platform.refund.api.RefundObligations.RefundSummary;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -50,12 +51,12 @@ class OrderController {
     }
 
     record OrderResponse(String id, String status, String paymentStatus, long totalPaise, Instant createdAt,
-                         Instant expiresAt, List<MerchantOrderResponse> merchantOrders) {
+                         Instant expiresAt, List<MerchantOrderResponse> merchantOrders, List<RefundSummary> refunds) {
         static OrderResponse of(OrderView v) {
             return new OrderResponse(v.summary().id().toString(), v.summary().status(), v.summary().paymentStatus(),
                     v.summary().totalPaise(),
                     v.summary().createdAt(), v.summary().expiresAt(),
-                    v.merchantOrders().stream().map(MerchantOrderResponse::of).toList());
+                    v.merchantOrders().stream().map(MerchantOrderResponse::of).toList(), v.refunds());
         }
     }
 

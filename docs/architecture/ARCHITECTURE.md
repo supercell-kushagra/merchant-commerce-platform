@@ -62,7 +62,7 @@ Each piece of state has exactly one owning module. Only the owner writes its tab
 | **inventory** | Stock counters, reservations, inventory movements | Reserve all-or-nothing; consume; release exactly once; return stock exactly once; stock adjustments (never below reserved) |
 | **order** | Customer order (payment-phase state, retry window, funding attempt, aggregate status) and merchant orders (decision, fulfilment, deadline) | Funding decision; expiry; activate merchant orders; accept / reject / deadline rejection / fulfilment progress / admin cancellation |
 | **payment** | Payment attempts, provider webhook inbox, non-funding-capture alerts | Create attempt; handle callbacks; reconcile; escalate UNKNOWN; admin "request reconciliation" (admins cannot mark a payment failed) |
-| **paymentsim** | The simulated provider's charges and pending webhooks (stands in for an external system) | Implements the `PaymentGateway` port; sends signed webhooks over HTTP. Nothing depends on it except through the port |
+| **paymentsim** | The simulated provider's charges and pending webhooks (stands in for an external system) | Implements the `PaymentGateway` and `RefundGateway` ports; sends signed payment webhooks over HTTP. Nothing depends on it except through the port |
 | **refund** | Refund obligations (unique per trigger), refund attempts, retry schedule | Create obligation; start attempt with capacity reserved; record outcome; retry with backoff; reconcile; escalate; admin retry |
 | **audit** | Append-only admin action log | Record inside the caller's transaction; admin query |
 | **ops** | Nothing (read-only) | Admin monitoring views: UNKNOWN payments, outstanding refund obligations, alerts, stuck workflows |
@@ -84,7 +84,7 @@ Dependencies point one way. Cycles are forbidden and checked by architecture tes
 checkout ──► cart, catalog, merchant, inventory, order, payment
 payment  ──► order (funding decision), refund (obligation for a non-funding capture), gateway port
 order    ──► inventory (consume / return stock), refund (create obligation), merchant
-refund   ──► gateway port only
+refund   ──► its own RefundGateway port (refund.api), implemented by paymentsim
 catalog  ──► merchant, inventory (create stock row with a product; show availability)
 cart     ──► catalog (product snapshots), inventory (availability)
 inventory──► merchant (resolve the caller's store)
@@ -92,7 +92,7 @@ everyone ──► identity (current user), audit, platform
 ```
 
 - The merchant → user link lives in `merchant` (`merchant_merchant.owner_user_id`), not in `identity`: identity is depended on by every module, so it must not depend on `merchant`. (Changed from the first draft on 2026-12-21.)
-- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order, payment`; `order ──► inventory (reserve hand-over, consume, release), merchant (store names)`; `payment ──► order, refund, audit`; `paymentsim ──► payment.api` (implements the port). Merchant slice: `order ──► inventory (return stock), refund (obligation for a rejected or cancelled merchant order), audit (admin cancellation)`. ArchUnit enforces that `order` never depends on `payment` and that nothing depends on `paymentsim`.
+- Implemented so far (2026-12-21): `checkout ──► cart, catalog, inventory, order, payment`; `order ──► inventory (reserve hand-over, consume, release), merchant (store names)`; `payment ──► order, refund, audit`; `paymentsim ──► payment.api` (implements the port). Merchant slice: `order ──► inventory (return stock), refund (obligation for a rejected or cancelled merchant order), audit (admin cancellation)`. Refunds slice: `refund ──► audit, common` only; the provider is reached through `refund.api.RefundGateway`, which `paymentsim` implements (so refund needs nothing from payment, and an ArchUnit rule forbids refund → payment/order). Until the outbox exists, a scheduled sweep (`RefundJob`, every 15 s) starts attempts for new obligations; Kafka will add an immediate trigger, and the sweep stays as the safety net. ArchUnit enforces that `order` never depends on `payment` and that nothing depends on `paymentsim`.
 - `checkout` also orchestrates T2 (start/retry payment) at `POST /api/orders/{id}/payment-attempts`, with its own key table `checkout_payment_attempt_key`.
 - No database foreign keys between modules' tables; references across modules are plain IDs, checked in code.
 - `order` never calls `payment`. `payment` informs `order` of attempt changes through `order`'s API, and `order` keeps its own copy of the current attempt's status.
@@ -114,7 +114,7 @@ Each row is **one local PostgreSQL transaction**. "→ outbox" means an event ro
 | T3 | Provider callback or result | Insert into webhook inbox (duplicates rejected by unique key); transition attempt; then **funding capture**: lock customer order, mark funded, consume reservation, activate merchant orders with snapshotted deadlines → outbox; or **non-funding capture**: create refund obligation, create alert, release any reservation still attached; or **definitive failure**: release reservation, open 15-minute retry window |
 | T4 | Expiry job (one order) | Lock customer order; re-check condition; expire; release reservation; mark unfunded merchant orders terminal → outbox |
 | T5 | Merchant-order transition | Lock customer order, then merchant order (same order as T3; the customer order lock also keeps its derived status correct when two merchants act at once); transition; for rejection, deadline rejection or admin cancellation: return stock, create refund obligation, audit record if admin → outbox |
-| T6 | Refund attempt start | Lock obligation and the funding attempt's refund capacity; check no attempt in progress or UNKNOWN; reserve capacity; create attempt. **Provider call happens after commit.** |
+| T6 | Refund attempt start | Lock obligation, then the captured payment's row in `refund_capacity`; check no attempt in progress or UNKNOWN; reserve capacity; create attempt. **Provider call happens after commit.** |
 | T7 | Refund outcome / reconciliation | Transition attempt; close obligation, or release capacity and schedule retry, or escalate → outbox |
 
 ### External calls are never inside a transaction

@@ -10,7 +10,7 @@ The project focuses on the backend problems that make this hard:
 - races between merchants, administrators and scheduled jobs acting on the same order;
 - reliable event publishing (transactional outbox) and idempotent consumers.
 
-> **Status:** in active development. Implemented so far: authentication with three roles; merchant onboarding, products and stock; cart and checkout with stock reservation and expiry; payments through a simulated provider with signed webhooks and reconciliation; merchant accept/reject, shipping and delivery with a response deadline, and admin cancellation. Refund payouts and Kafka events are next. See [Build order](docs/architecture/ARCHITECTURE.md#14-build-order).
+> **Status:** in active development. Implemented so far: authentication with three roles; merchant onboarding, products and stock; cart and checkout with stock reservation and expiry; payments through a simulated provider with signed webhooks and reconciliation; merchant accept/reject, shipping and delivery with a response deadline, and admin cancellation; refunds paid back automatically with retries, reconciliation and admin escalation. Kafka events are next. See [Build order](docs/architecture/ARCHITECTURE.md#14-build-order).
 
 ## Architecture
 
@@ -56,6 +56,11 @@ No real money moves. A built-in payment simulator plays the payment provider and
 | `4000 0000 0000 0119` | The provider times out after charging: the payment is UNKNOWN until reconciliation finds the capture |
 | `4000 0000 0000 0259` | Succeeds, but the webhook is delivered twice and then followed by a stray failure |
 | `4000 0000 0000 9995` | The provider never answers: UNKNOWN, reconciled with backoff, escalated to admins after 30 minutes |
+| `4000 0000 0000 0077` | Payment succeeds; if the order is later refunded, the first refund fails and the automatic retry succeeds |
+| `4000 0000 0000 5126` | Payment succeeds; the first refund goes through but the provider's reply times out (UNKNOWN until reconciled) |
+| `4000 0000 0000 3063` | Payment succeeds; every refund is declined, so after 5 attempts it is escalated to admins |
+
+Refunds start automatically when a seller rejects (or misses the 24-hour deadline for) an order, or an admin cancels one.
 
 ## Tests
 

@@ -22,7 +22,41 @@ type MerchantOrder = {
   decisionDeadline: string | null
   lines: OrderLine[]
 }
-type Order = OrderSummary & { merchantOrders: MerchantOrder[] }
+type Refund = { merchantOrderId: string | null; reason: string; amountPaise: number; status: 'PENDING' | 'REFUNDED' }
+type Order = OrderSummary & { merchantOrders: MerchantOrder[]; refunds: Refund[] }
+
+const REFUND_REASON: Record<string, string> = {
+  MERCHANT_REJECTION: 'the seller rejected it',
+  DEADLINE_REJECTION: 'the seller did not respond in time',
+  ADMIN_CANCELLATION: 'it was cancelled',
+  NON_FUNDING_CAPTURE: 'an extra payment was taken',
+}
+
+/** Refunds are separate from the order's status (PRD): a cancelled order may still have a refund on its way. */
+function Refunds({ order }: { order: Order }) {
+  if (order.refunds.length === 0) {
+    return null
+  }
+  const seller = (id: string | null) => order.merchantOrders.find((mo) => mo.id === id)?.merchantName
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white">
+      <h2 className="border-b border-slate-200 px-4 py-2 text-sm font-medium">Refunds</h2>
+      <ul className="divide-y divide-slate-200">
+        {order.refunds.map((refund, i) => (
+          <li key={refund.merchantOrderId ?? `payment-${i}`} className="flex justify-between gap-4 px-4 py-2 text-sm">
+            <span>
+              {formatPaise(refund.amountPaise)}
+              {seller(refund.merchantOrderId) && ` from ${seller(refund.merchantOrderId)}`}, because {REFUND_REASON[refund.reason] ?? 'of a change to your order'}
+            </span>
+            <span className={refund.status === 'REFUNDED' ? 'text-emerald-700' : 'text-amber-700'}>
+              {refund.status === 'REFUNDED' ? 'Refunded' : 'Refund in progress'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
 
 const STATUS_LABEL: Record<string, string> = {
   PENDING_PAYMENT: 'Awaiting payment',
@@ -46,6 +80,9 @@ const TEST_CARDS = [
   { number: '4000000000000119', label: 'Provider times out (payment actually went through)' },
   { number: '4000000000000259', label: 'Succeeds, webhook sent twice + a stray failure' },
   { number: '4000000000009995', label: 'Provider never answers' },
+  { number: '4000000000000077', label: 'Succeeds; first refund fails, retry works' },
+  { number: '4000000000005126', label: 'Succeeds; refund reply times out (refund went through)' },
+  { number: '4000000000003063', label: 'Succeeds; refunds always declined' },
 ]
 
 function label(status: string): string {
@@ -120,6 +157,7 @@ export function OrderDetailPage() {
         <p className="text-slate-600">{label(order.status)} · {formatPaise(order.totalPaise)}</p>
       </div>
       <PaymentStatus order={order} />
+      <Refunds order={order} />
       {canPay && <PayForm orderId={order.id} retry={order.paymentStatus === 'FAILED'} onDone={() => void load()} />}
       {order.merchantOrders.map((mo) => (
         <section key={mo.id} className="rounded-lg border border-slate-200 bg-white">
@@ -165,7 +203,7 @@ function PaymentStatus({ order }: { order: Order }) {
   }
   if (PAID.includes(order.status)) {
     return order.merchantOrders.some((mo) => mo.status === 'REJECTED' || mo.status === 'CANCELLED') ? (
-      <Notice tone="slate">Parts of this order that a seller rejected or that were cancelled are refunded in full.</Notice>
+      <Notice tone="slate">Parts of this order that a seller rejected or that were cancelled are refunded in full; see Refunds below.</Notice>
     ) : null
   }
   switch (order.paymentStatus) {

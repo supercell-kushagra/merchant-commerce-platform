@@ -18,6 +18,8 @@ import com.merchantcommerce.platform.merchant.api.MerchantDirectory;
 import com.merchantcommerce.platform.order.api.NewOrderLine;
 import com.merchantcommerce.platform.order.api.OrderPlacement;
 import com.merchantcommerce.platform.order.api.OrderSummary;
+import com.merchantcommerce.platform.refund.api.RefundObligations.RefundSummary;
+import com.merchantcommerce.platform.refund.api.RefundObligations;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -30,10 +32,12 @@ class OrderService implements OrderPlacement {
 
     private final JdbcClient jdbc;
     private final MerchantDirectory merchants;
+    private final RefundObligations refunds;
 
-    OrderService(JdbcClient jdbc, MerchantDirectory merchants) {
+    OrderService(JdbcClient jdbc, MerchantDirectory merchants, RefundObligations refunds) {
         this.jdbc = jdbc;
         this.merchants = merchants;
+        this.refunds = refunds;
     }
 
     record LineView(UUID productId, String productName, long unitPricePaise, int quantity, long lineTotalPaise) {
@@ -43,7 +47,7 @@ class OrderService implements OrderPlacement {
                              Instant decisionDeadline, List<LineView> lines) {
     }
 
-    record OrderView(OrderSummary summary, List<MerchantOrderView> merchantOrders) {
+    record OrderView(OrderSummary summary, List<MerchantOrderView> merchantOrders, List<RefundSummary> refunds) {
     }
 
     @Override
@@ -151,6 +155,6 @@ class OrderService implements OrderPlacement {
                 .map(r -> new MerchantOrderView(r.id(), r.merchantId(), names.getOrDefault(r.merchantId(), ""),
                         r.status(), r.subtotalPaise(), r.decisionDeadline(), lines.getOrDefault(r.id(), List.of())))
                 .toList();
-        return new OrderView(summary, merchantOrders);
+        return new OrderView(summary, merchantOrders, refunds.forCustomerOrder(orderId));
     }
 }

@@ -57,12 +57,22 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule otherModulesOnlyUseTheRefundApiPackage = onlyApiOf("refund");
 
-    /** The simulator plays an external provider: nothing may call it except through the PaymentGateway port. */
+    /** The simulator plays an external provider: nothing may call it except through the gateway ports. */
     @ArchTest
     static final ArchRule nothingDependsOnThePaymentSimulator = noClasses()
             .that().resideOutsideOfPackage("com.merchantcommerce.platform.paymentsim..")
             .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.paymentsim..")
-            .as("Only the PaymentGateway port reaches the simulator");
+            .as("Only the PaymentGateway and RefundGateway ports reach the simulator");
+
+    /**
+     * ARCHITECTURE §4: refund stores what it needs when an obligation is opened, and reaches the
+     * provider only through its own RefundGateway port, so it never calls payment or order.
+     */
+    @ArchTest
+    static final ArchRule refundDoesNotDependOnPaymentOrOrder = noClasses()
+            .that().resideInAPackage("com.merchantcommerce.platform.refund..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "com.merchantcommerce.platform.payment..", "com.merchantcommerce.platform.order..");
 
     /** ARCHITECTURE §4: order never calls payment; payment tells order about attempts. */
     @ArchTest

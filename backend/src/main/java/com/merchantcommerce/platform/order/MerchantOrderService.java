@@ -42,7 +42,7 @@ class MerchantOrderService {
     }
 
     private record Locked(UUID id, UUID customerOrderId, UUID merchantId, String status, long subtotalPaise,
-                          Instant decisionDeadline, UUID fundingAttemptId) {
+                          Instant decisionDeadline, UUID fundingAttemptId, long fundingCapturePaise) {
     }
 
     private final JdbcClient jdbc;
@@ -190,7 +190,8 @@ class MerchantOrderService {
             .param("now", Timestamp.from(now)).param("id", mo.id())
             .update();
         stock.returnStock(mo.id(), quantities(mo.id()), actorUserId, stockReason + " " + mo.id());
-        refunds.openForMerchantOrder(trigger, mo.id(), mo.customerOrderId(), mo.fundingAttemptId(), mo.subtotalPaise());
+        refunds.openForMerchantOrder(trigger, mo.id(), mo.customerOrderId(), mo.fundingAttemptId(), mo.subtotalPaise(),
+                mo.fundingCapturePaise());
     }
 
     private void refreshCustomerOrderStatus(UUID customerOrderId, Instant now) {
@@ -212,13 +213,19 @@ class MerchantOrderService {
         if (customerOrderId.isEmpty()) {
             return Optional.empty();
         }
-        Optional<UUID> funding = jdbc.sql("SELECT funding_attempt_id FROM order_customer_order WHERE id = :id FOR UPDATE")
+        // The funding attempt captured exactly the order total (PaymentStartService charges total_paise).
+        record Funding(UUID attemptId, long capturedPaise) {
+        }
+        Optional<Funding> funding = jdbc.sql("SELECT funding_attempt_id, total_paise FROM order_customer_order WHERE id = :id FOR UPDATE")
                 .param("id", customerOrderId.get())
-                .query((rs, i) -> Optional.ofNullable(rs.getObject("funding_attempt_id", UUID.class))).single();
+                .query((rs, i) -> {
+                    UUID attemptId = rs.getObject("funding_attempt_id", UUID.class);
+                    return Optional.ofNullable(attemptId == null ? null : new Funding(attemptId, rs.getLong("total_paise")));
+                })
+                .single();
         if (funding.isEmpty()) {
             return Optional.empty(); // not paid (yet): nothing for a merchant or admin to act on
         }
-        UUID fundingAttemptId = funding.get();
         return jdbc.sql("""
                 SELECT id, customer_order_id, merchant_id, status, subtotal_paise, decision_deadline
                 FROM order_merchant_order WHERE id = :id AND status NOT IN ('UNFUNDED', 'EXPIRED') FOR UPDATE
@@ -226,7 +233,8 @@ class MerchantOrderService {
             .param("id", merchantOrderId)
             .query((rs, i) -> new Locked(rs.getObject("id", UUID.class), rs.getObject("customer_order_id", UUID.class),
                     rs.getObject("merchant_id", UUID.class), rs.getString("status"), rs.getLong("subtotal_paise"),
-                    rs.getTimestamp("decision_deadline").toInstant(), fundingAttemptId))
+                    rs.getTimestamp("decision_deadline").toInstant(), funding.get().attemptId(),
+                    funding.get().capturedPaise()))
             .optional();
     }
 

@@ -46,7 +46,7 @@ class SimulatorStore {
     Scenario charge(UUID attemptId, long amountPaise, Scenario scenario) {
         Instant now = clock.instant();
         String status = switch (scenario) {
-            case SUCCESS, TIMEOUT, DUPLICATE_EVENTS -> "CAPTURED";
+            case SUCCESS, TIMEOUT, DUPLICATE_EVENTS, REFUND_FAILS_ONCE, REFUND_TIMEOUT, REFUND_DECLINED -> "CAPTURED";
             case DECLINE -> "FAILED";
             case NO_RESPONSE -> "PENDING";
         };
@@ -64,7 +64,8 @@ class SimulatorStore {
         }
         Instant due = now.plus(callbackDelay);
         switch (scenario) {
-            case SUCCESS -> queue(attemptId, "evt_" + UUID.randomUUID(), "payment.captured", due);
+            case SUCCESS, REFUND_FAILS_ONCE, REFUND_TIMEOUT, REFUND_DECLINED ->
+                    queue(attemptId, "evt_" + UUID.randomUUID(), "payment.captured", due);
             case DECLINE -> queue(attemptId, "evt_" + UUID.randomUUID(), "payment.failed", due);
             case DUPLICATE_EVENTS -> {
                 String eventId = "evt_" + UUID.randomUUID();
@@ -83,6 +84,64 @@ class SimulatorStore {
     Optional<String> status(UUID attemptId) {
         return jdbc.sql("SELECT status FROM paymentsim_charge WHERE attempt_id = :id")
                 .param("id", attemptId).query(String.class).optional();
+    }
+
+    record RefundOutcome(String status, String reason, boolean timesOut) {
+    }
+
+    /**
+     * Idempotent on the refund ID: a repeat returns the first answer and refunds nothing more. Like a
+     * real provider, it never refunds more than was captured: the charge row is locked while checking.
+     */
+    @Transactional
+    RefundOutcome refund(UUID refundId, UUID chargeAttemptId, long amountPaise) {
+        Optional<RefundOutcome> existing = jdbc.sql("SELECT status, reason FROM paymentsim_refund WHERE refund_id = :id")
+                .param("id", refundId)
+                .query((rs, i) -> new RefundOutcome(rs.getString("status"), rs.getString("reason"), false))
+                .optional();
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        record Charge(long amount, String scenario, String status) {
+        }
+        Optional<Charge> charge = jdbc.sql("SELECT amount_paise, scenario, status FROM paymentsim_charge WHERE attempt_id = :id FOR UPDATE")
+                .param("id", chargeAttemptId)
+                .query((rs, i) -> new Charge(rs.getLong("amount_paise"), rs.getString("scenario"), rs.getString("status")))
+                .optional();
+        long refundsSoFar = jdbc.sql("SELECT count(*) FROM paymentsim_refund WHERE attempt_id = :id")
+                .param("id", chargeAttemptId).query(Long.class).single();
+        long refunded = jdbc.sql("SELECT COALESCE(SUM(amount_paise), 0) FROM paymentsim_refund WHERE attempt_id = :id AND status = 'SUCCEEDED'")
+                .param("id", chargeAttemptId).query(Long.class).single();
+        RefundOutcome outcome;
+        if (charge.isEmpty() || !charge.get().status().equals("CAPTURED")) {
+            outcome = new RefundOutcome("FAILED", "No captured payment to refund", false);
+        } else if (refunded + amountPaise > charge.get().amount()) {
+            outcome = new RefundOutcome("FAILED", "Refund exceeds the captured amount", false);
+        } else {
+            outcome = switch (Scenario.valueOf(charge.get().scenario())) {
+                case REFUND_DECLINED -> new RefundOutcome("FAILED", "Refund declined by the card issuer", false);
+                case REFUND_FAILS_ONCE -> refundsSoFar == 0
+                        ? new RefundOutcome("FAILED", "Temporary failure at the provider", false)
+                        : new RefundOutcome("SUCCEEDED", null, false);
+                case REFUND_TIMEOUT -> new RefundOutcome("SUCCEEDED", null, refundsSoFar == 0);
+                default -> new RefundOutcome("SUCCEEDED", null, false);
+            };
+        }
+        jdbc.sql("""
+                INSERT INTO paymentsim_refund (refund_id, attempt_id, amount_paise, status, reason, created_at)
+                VALUES (:id, :charge, :amount, :status, :reason, :now)
+                """)
+            .param("id", refundId).param("charge", chargeAttemptId).param("amount", amountPaise)
+            .param("status", outcome.status()).param("reason", outcome.reason(), java.sql.Types.VARCHAR)
+            .param("now", Timestamp.from(clock.instant()))
+            .update();
+        return outcome;
+    }
+
+    @Transactional(readOnly = true)
+    Optional<String> refundStatus(UUID refundId) {
+        return jdbc.sql("SELECT status FROM paymentsim_refund WHERE refund_id = :id")
+                .param("id", refundId).query(String.class).optional();
     }
 
     @Transactional(readOnly = true)
