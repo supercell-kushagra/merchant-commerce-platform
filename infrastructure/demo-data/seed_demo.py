@@ -40,7 +40,7 @@ STORES = [
     {
         "key": "terracotta",
         "name": "Terracotta Lane",
-        "owner": "Meera Nair",
+        "owner": "Demo Store",
         "email_env": "DEMO_MERCHANT_EMAIL",  # the public demo store
         "products": [
             ("stoneware-mug", "Everyday Stoneware Mug", 54900, 60,
