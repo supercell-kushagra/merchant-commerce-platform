@@ -9,6 +9,7 @@ import java.util.UUID;
 import com.merchantcommerce.platform.audit.api.AuditLog;
 import com.merchantcommerce.platform.common.web.ConflictException;
 import com.merchantcommerce.platform.common.web.NotFoundException;
+import com.merchantcommerce.platform.payment.api.PaymentMonitoring;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -20,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
  * authoritative answer may decide that an UNKNOWN payment failed, so the operation does not exist.
  */
 @Service
-class AdminPaymentService {
+class AdminPaymentService implements PaymentMonitoring {
 
     record AttentionItem(UUID attemptId, UUID customerOrderId, String status, long amountPaise, Instant createdAt,
                          Instant unknownSince, Instant nextReconcileAt, int reconcileCount, Instant escalatedAt,
@@ -58,6 +59,19 @@ class AdminPaymentService {
                     rs.getInt("reconcile_count"), instant(rs.getTimestamp("escalated_at")),
                     List.of((String[]) rs.getArray("alerts").getArray())))
             .list();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PaymentHealth health() {
+        return jdbc.sql("""
+                SELECT count(*) FILTER (WHERE a.status = 'UNKNOWN') AS unknown,
+                       count(*) FILTER (WHERE a.status = 'UNKNOWN'
+                                        OR EXISTS (SELECT 1 FROM payment_alert al WHERE al.payment_attempt_id = a.id)) AS attention
+                FROM payment_attempt a
+                """)
+            .query((rs, i) -> new PaymentHealth(rs.getLong("unknown"), rs.getLong("attention")))
+            .single();
     }
 
     /** Moves the next reconciliation to now. It asks the provider; it does not decide anything itself. */

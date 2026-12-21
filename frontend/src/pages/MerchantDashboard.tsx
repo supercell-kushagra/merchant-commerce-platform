@@ -1,7 +1,37 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 import { formatPaise, paiseToRupeeInput, parseRupees } from '../lib/money'
+import { ProductPhoto } from '../components/ProductPhoto'
 import { MerchantOrdersSection } from './MerchantOrdersSection'
+
+type ProductBody = { name: string; description: string; pricePaise: number; listed: boolean; imageKey: string | null }
+
+/** Photos come from the marketplace's own library; merchants pick one (or none). */
+function ImagePicker({ value, onChange }: { value: string | null; onChange: (key: string | null) => void }) {
+  const [keys, setKeys] = useState<string[]>([])
+  useEffect(() => {
+    api<string[]>('/api/catalog/products/images').then(setKeys).catch(() => setKeys([]))
+  }, [])
+  const option = (selected: boolean) =>
+    `rounded-md border-2 p-0.5 ${selected ? 'border-slate-900' : 'border-transparent hover:border-slate-300'}`
+  return (
+    <fieldset className="text-sm sm:col-span-2">
+      <legend>Photo</legend>
+      <div className="mt-1 grid grid-cols-6 gap-1.5 sm:grid-cols-12">
+        <button type="button" onClick={() => onChange(null)} className={option(value === null)} aria-pressed={value === null}>
+          <span className="flex aspect-square items-center justify-center rounded bg-stone-100 text-xs text-slate-500">None</span>
+        </button>
+        {keys.map((key) => (
+          <button key={key} type="button" onClick={() => onChange(key)} className={option(value === key)}
+                  aria-pressed={value === key} title={key.replaceAll('-', ' ')}>
+            <ProductPhoto imageKey={key} name={key.replaceAll('-', ' ')} className="rounded" />
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
 
 type Store = { id: string; name: string; status: 'PENDING' | 'ACTIVE' | 'SUSPENDED' }
 
@@ -11,6 +41,7 @@ type OwnProduct = {
   description: string
   pricePaise: number
   listed: boolean
+  imageKey: string | null
   onHand: number
   reserved: number
   available: number
@@ -33,16 +64,19 @@ function message(err: unknown): string {
 }
 
 /** Product form used for both "add" and "edit". Prices are typed in rupees and sent as paise. */
-function ProductForm({ initial, submitLabel, onSubmit, onCancel }: {
+function ProductForm({ initial, submitLabel, onSubmit, onCancel, locked = false }: {
   initial?: OwnProduct
+  /** The shared demo store: only price and listing may change. */
+  locked?: boolean
   submitLabel: string
-  onSubmit: (body: { name: string; description: string; pricePaise: number; listed: boolean }) => Promise<void>
+  onSubmit: (body: ProductBody) => Promise<void>
   onCancel?: () => void
 }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const [price, setPrice] = useState(initial ? paiseToRupeeInput(initial.pricePaise) : '')
   const [listed, setListed] = useState(initial?.listed ?? true)
+  const [imageKey, setImageKey] = useState<string | null>(initial?.imageKey ?? null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -56,12 +90,13 @@ function ProductForm({ initial, submitLabel, onSubmit, onCancel }: {
     setBusy(true)
     setError(null)
     try {
-      await onSubmit({ name, description, pricePaise, listed })
+      await onSubmit({ name, description, pricePaise, listed, imageKey })
       if (!initial) {
         setName('')
         setDescription('')
         setPrice('')
         setListed(true)
+        setImageKey(null)
       }
     } catch (err) {
       setError(message(err))
@@ -75,7 +110,7 @@ function ProductForm({ initial, submitLabel, onSubmit, onCancel }: {
     <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
       <label className="text-sm">
         Name
-        <input className={input} value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} />
+        <input className={`${input} disabled:bg-slate-50 disabled:text-slate-500`} value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} disabled={locked} />
       </label>
       <label className="text-sm">
         Price (₹)
@@ -83,8 +118,13 @@ function ProductForm({ initial, submitLabel, onSubmit, onCancel }: {
       </label>
       <label className="text-sm sm:col-span-2">
         Description
-        <textarea className={input} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} rows={2} />
+        <textarea className={`${input} disabled:bg-slate-50 disabled:text-slate-500`} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} rows={2} disabled={locked} />
       </label>
+      {locked ? (
+        <p className="text-sm text-slate-500 sm:col-span-2">This is the shared demo store: names, descriptions and photos are locked, so every visitor sees the same shop. Price and listing can change.</p>
+      ) : (
+        <ImagePicker value={imageKey} onChange={setImageKey} />
+      )}
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} />
         Listed (visible to customers)
@@ -139,6 +179,8 @@ function StockAdjuster({ product, onChanged }: { product: OwnProduct; onChanged:
 }
 
 export function MerchantDashboard() {
+  const { user } = useAuth()
+  const demoStore = user?.demo ?? false
   const [store, setStore] = useState<Store | null>(null)
   const [products, setProducts] = useState<OwnProduct[]>([])
   const [editing, setEditing] = useState<string | null>(null)
@@ -173,7 +215,7 @@ export function MerchantDashboard() {
 
       <MerchantOrdersSection onStockChanged={() => void load()} />
 
-      <section className="rounded-lg border border-slate-200 bg-white p-5">
+      {!demoStore && <section className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="mb-3 font-medium">Add a product</h2>
         <ProductForm
           submitLabel="Add product"
@@ -182,7 +224,7 @@ export function MerchantDashboard() {
             await load()
           }}
         />
-      </section>
+      </section>}
 
       <section className="rounded-lg border border-slate-200 bg-white">
         <h2 className="border-b border-slate-200 px-5 py-3 font-medium">Your products ({products.length})</h2>
@@ -193,6 +235,7 @@ export function MerchantDashboard() {
               {editing === product.id ? (
                 <ProductForm
                   initial={product}
+                  locked={demoStore}
                   submitLabel="Save"
                   onCancel={() => setEditing(null)}
                   onSubmit={async (body) => {
@@ -203,6 +246,8 @@ export function MerchantDashboard() {
                 />
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                  <ProductPhoto imageKey={product.imageKey} name={product.name} className="!w-14 shrink-0" />
                   <div>
                     <p className="font-medium">
                       {product.name}{' '}
@@ -212,6 +257,7 @@ export function MerchantDashboard() {
                       {formatPaise(product.pricePaise)} · {product.onHand} on hand · {product.reserved} reserved ·{' '}
                       <span className="font-medium text-slate-700">{product.available} available</span>
                     </p>
+                  </div>
                   </div>
                   <div className="flex items-center gap-3">
                     <StockAdjuster product={product} onChanged={() => void load()} />

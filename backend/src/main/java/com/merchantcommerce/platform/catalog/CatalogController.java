@@ -26,11 +26,11 @@ class CatalogController {
         this.productService = productService;
     }
 
-    record ProductCard(String id, String name, String description, long pricePaise,
+    record ProductCard(String id, String name, String description, long pricePaise, String imageKey,
                        String merchantId, String merchantName, int available) {
         static ProductCard of(CustomerView view) {
             return new ProductCard(view.product().getId().toString(), view.product().getName(),
-                    view.product().getDescription(), view.product().getPricePaise(),
+                    view.product().getDescription(), view.product().getPricePaise(), view.product().getImageKey(),
                     view.product().getMerchantId().toString(), view.merchantName(), view.available());
         }
     }
@@ -45,6 +45,12 @@ class CatalogController {
         var result = productService.browse(q, page, size);
         return new ProductPage(result.items().stream().map(ProductCard::of).toList(),
                 result.page(), result.size(), result.totalItems());
+    }
+
+    /** The photo library merchants pick from. */
+    @GetMapping("/images")
+    List<String> images() {
+        return ProductImages.KEYS;
     }
 
     @GetMapping("/{productId}")

@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.merchantcommerce.platform.catalog.ProductService.ProductDraft;
 import com.merchantcommerce.platform.catalog.ProductService.ProductWithStock;
 import com.merchantcommerce.platform.identity.api.AuthenticatedUser;
 
@@ -43,14 +44,20 @@ class MerchantProductController {
             @NotBlank @Size(max = 120) String name,
             @NotNull @Size(max = 2000) String description,
             @NotNull @Min(1) @Max(MAX_PRICE_PAISE) Long pricePaise,
-            @NotNull Boolean listed) {
+            @NotNull Boolean listed,
+            @Size(max = 40) String imageKey) {
+
+        ProductDraft draft() {
+            return new ProductDraft(name, description, pricePaise, listed, imageKey);
+        }
     }
 
     record OwnProductResponse(String id, String name, String description, long pricePaise, boolean listed,
-                              int onHand, int reserved, int available, Instant createdAt) {
+                              String imageKey, int onHand, int reserved, int available, Instant createdAt) {
         static OwnProductResponse of(ProductWithStock p) {
             return new OwnProductResponse(p.product().getId().toString(), p.product().getName(),
                     p.product().getDescription(), p.product().getPricePaise(), p.product().isListed(),
+                    p.product().getImageKey(),
                     p.stock().onHand(), p.stock().reserved(), p.stock().available(), p.product().getCreatedAt());
         }
     }
@@ -63,15 +70,13 @@ class MerchantProductController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     OwnProductResponse create(@Valid @RequestBody ProductRequest request, @AuthenticationPrincipal AuthenticatedUser user) {
-        return OwnProductResponse.of(productService.create(productService.merchantIdOf(user.id()),
-                request.name(), request.description(), request.pricePaise(), request.listed()));
+        return OwnProductResponse.of(productService.create(user, request.draft()));
     }
 
     @PutMapping("/{productId}")
     OwnProductResponse update(@PathVariable UUID productId,
                               @Valid @RequestBody ProductRequest request,
                               @AuthenticationPrincipal AuthenticatedUser user) {
-        return OwnProductResponse.of(productService.update(productService.merchantIdOf(user.id()), productId,
-                request.name(), request.description(), request.pricePaise(), request.listed()));
+        return OwnProductResponse.of(productService.update(user, productId, request.draft()));
     }
 }

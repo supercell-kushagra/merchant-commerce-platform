@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from 'react-router'
 import { AuthProvider, useAuth, type Role } from './auth/AuthContext'
+import { AdminDashboardPage } from './pages/AdminDashboardPage'
 import { AdminMerchantsPage } from './pages/AdminMerchantsPage'
 import { AdminOrdersPage } from './pages/AdminOrdersPage'
 import { AdminEventsPage } from './pages/AdminEventsPage'
@@ -36,6 +37,7 @@ function Header() {
           {user?.role === 'CUSTOMER' && <NavLink to="/cart" className={link}>Cart</NavLink>}
           {user?.role === 'CUSTOMER' && <NavLink to="/orders" className={link}>My orders</NavLink>}
           {user?.role === 'MERCHANT' && <NavLink to="/merchant" className={link}>My store</NavLink>}
+          {user?.role === 'ADMIN' && <NavLink to="/admin" end className={link}>Dashboard</NavLink>}
           {user?.role === 'ADMIN' && <NavLink to="/admin/merchants" className={link}>Merchants</NavLink>}
           {user?.role === 'ADMIN' && <NavLink to="/admin/orders" className={link}>Orders</NavLink>}
           {user?.role === 'ADMIN' && <NavLink to="/admin/refunds" className={link}>Refunds</NavLink>}
@@ -44,7 +46,8 @@ function Header() {
         <div className="flex items-center gap-3 text-sm">
           {user ? (
             <>
-              <span className="text-slate-600">{user.email}</span>
+              {user.demo && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Demo account</span>}
+              <span className="text-slate-600">{user.demo ? user.displayName : user.email}</span>
               <button onClick={() => void logout()} className="rounded border border-slate-300 px-3 py-1">Log out</button>
             </>
           ) : (
@@ -75,6 +78,7 @@ export default function App() {
               <Route path="/orders" element={<RequireRole role="CUSTOMER"><OrdersPage /></RequireRole>} />
               <Route path="/orders/:orderId" element={<RequireRole role="CUSTOMER"><OrderDetailPage /></RequireRole>} />
               <Route path="/merchant" element={<RequireRole role="MERCHANT"><MerchantDashboard /></RequireRole>} />
+              <Route path="/admin" element={<RequireRole role="ADMIN"><AdminDashboardPage /></RequireRole>} />
               <Route path="/admin/merchants" element={<RequireRole role="ADMIN"><AdminMerchantsPage /></RequireRole>} />
               <Route path="/admin/orders" element={<RequireRole role="ADMIN"><AdminOrdersPage /></RequireRole>} />
               <Route path="/admin/refunds" element={<RequireRole role="ADMIN"><AdminRefundsPage /></RequireRole>} />

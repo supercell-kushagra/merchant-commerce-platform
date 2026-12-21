@@ -39,10 +39,11 @@ class CartController {
     }
 
     record LineResponse(String productId, String name, long unitPricePaise, int quantity, long lineTotalPaise,
-                        int available, boolean purchasable) {
+                        int available, boolean purchasable, String imageKey) {
         static LineResponse of(CartLine line) {
             return new LineResponse(line.product().id().toString(), line.product().name(), line.product().pricePaise(),
-                    line.quantity(), line.lineTotalPaise(), line.available(), line.product().purchasable());
+                    line.quantity(), line.lineTotalPaise(), line.available(), line.product().purchasable(),
+                    line.product().imageKey());
         }
     }
 

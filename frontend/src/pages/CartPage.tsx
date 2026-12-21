@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, ApiError } from '../api/client'
+import { ProductPhoto } from '../components/ProductPhoto'
 import { formatPaise } from '../lib/money'
 
 type CartLine = {
@@ -11,6 +12,7 @@ type CartLine = {
   lineTotalPaise: number
   available: number
   purchasable: boolean
+  imageKey: string | null
 }
 type CartGroup = { merchantId: string; merchantName: string; lines: CartLine[]; subtotalPaise: number }
 type Cart = { groups: CartGroup[]; totalPaise: number }
@@ -112,13 +114,16 @@ export function CartPage() {
           <ul className="divide-y divide-slate-200">
             {group.lines.map((line) => (
               <li key={line.productId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                <div>
+                <div className="flex items-center gap-3">
+                  <ProductPhoto imageKey={line.imageKey} name={line.name} className="!w-14 shrink-0" />
+                  <div>
                   <p className="font-medium">{line.name}</p>
                   <p className="text-sm text-slate-500">{formatPaise(line.unitPricePaise)} each</p>
                   {!line.purchasable && <p className="text-sm text-red-700">No longer available. Please remove it.</p>}
                   {line.purchasable && line.quantity > line.available && (
                     <p className="text-sm text-red-700">Only {line.available} left in stock.</p>
                   )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-3">
                   <select

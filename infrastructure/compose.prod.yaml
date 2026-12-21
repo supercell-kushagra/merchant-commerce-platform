@@ -65,6 +65,9 @@ services:
       SESSION_COOKIE_SECURE: "true"
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # One-click demo sign-in on the login page; leave empty to turn it off (see DEPLOYMENT.md).
+      DEMO_CUSTOMER_EMAIL: ${DEMO_CUSTOMER_EMAIL:-}
+      DEMO_MERCHANT_EMAIL: ${DEMO_MERCHANT_EMAIL:-}
     mem_limit: 1g
     networks: [internal]
 

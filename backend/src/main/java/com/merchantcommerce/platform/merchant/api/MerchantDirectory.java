@@ -15,6 +15,9 @@ public interface MerchantDirectory {
     /** IDs of merchants whose products customers may currently see and buy. */
     Set<UUID> activeMerchantIds();
 
+    /** How many stores are in each status, for the admin dashboard. */
+    Map<MerchantStatus, Long> countByStatus();
+
     /** Store names for display, keyed by merchant ID. Unknown IDs are left out. */
     Map<UUID, String> namesOf(Collection<UUID> merchantIds);
 }

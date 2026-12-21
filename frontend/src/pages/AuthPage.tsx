@@ -1,9 +1,52 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router'
-import { ApiError } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { api, ApiError } from '../api/client'
+import { useAuth, type Role } from '../auth/AuthContext'
 
 type Mode = 'login' | 'register'
+
+const HOME: Record<Role, string> = { CUSTOMER: '/', MERCHANT: '/merchant', ADMIN: '/admin' }
+
+const DEMO_CHOICES: { role: Role; title: string; text: string }[] = [
+  { role: 'CUSTOMER', title: 'Shop as a customer', text: 'Fill a cart from several stores and pay with a test card.' },
+  { role: 'MERCHANT', title: 'Run a store', text: 'Accept, ship and deliver orders, and manage stock and prices.' },
+]
+
+/** One-click sign-in to the shared demo accounts, shown only when the server offers them. */
+function DemoSignIn() {
+  const { demoLogin } = useAuth()
+  const [roles, setRoles] = useState<Role[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api<{ roles: Role[] }>('/api/auth/demo-accounts').then((data) => setRoles(data.roles)).catch(() => setRoles([]))
+  }, [])
+
+  const choices = DEMO_CHOICES.filter((choice) => roles.includes(choice.role))
+  if (choices.length === 0) {
+    return null
+  }
+  return (
+    <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+      <p className="text-sm font-medium">Try the demo, no sign-up needed</p>
+      <div className="mt-3 grid gap-2">
+        {choices.map((choice) => (
+          <button
+            key={choice.role}
+            type="button"
+            onClick={() => demoLogin(choice.role).catch(() => setError('The demo is unavailable right now.'))}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-left hover:border-slate-900"
+          >
+            <span className="block text-sm font-medium">{choice.title}</span>
+            <span className="block text-xs text-slate-500">{choice.text}</span>
+          </button>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-slate-500">Shared demo accounts: other visitors may use them at the same time.</p>
+      {error && <p className="mt-2 text-sm text-red-600" role="alert">{error}</p>}
+    </div>
+  )
+}
 
 export function AuthPage({ mode }: { mode: Mode }) {
   const { user, login, register } = useAuth()
@@ -14,7 +57,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [submitting, setSubmitting] = useState(false)
 
   if (user) {
-    return <Navigate to="/" replace />
+    return <Navigate to={HOME[user.role]} replace />
   }
 
   async function onSubmit(event: FormEvent) {
@@ -37,6 +80,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const isLogin = mode === 'login'
   return (
     <div className="mx-auto mt-16 max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      {isLogin && <DemoSignIn />}
       <h1 className="mb-4 text-xl font-semibold">{isLogin ? 'Log in' : 'Create an account'}</h1>
       <form onSubmit={onSubmit} className="space-y-3">
         {!isLogin && (

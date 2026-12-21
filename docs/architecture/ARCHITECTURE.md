@@ -205,6 +205,12 @@ Every state change is committed before any external call. Anything left in progr
 - Micrometer metrics via Actuator: outbox backlog, dead-letter count, UNKNOWN payment count and age, outstanding and escalated refund obligations, job runs.
 - Actuator health endpoint for deploy checks. Prometheus/Grafana are optional, not part of the MVP.
 
+**Implemented 2026-12-21 (admin dashboard and demo slice):**
+- **Dashboard:** `GET /api/admin/dashboard` in module `ops`, read-only and owning no data. It asks each module through a small read-only API: `order.api.OrderStatistics` (paid orders and value per day for 14 days, grouped by the calendar day in `Asia/Kolkata`, plus customer and merchant orders by status), `MerchantDirectory.countByStatus`, `payment.api.PaymentMonitoring`, `refund.api.RefundMonitoring` and `outbox.api.EventPipeline`. Paid value counts on the day the payment was captured, before refunds.
+- **Product photos:** `catalog_product.image_key` (V24) holds a key from a fixed library (`ProductImages`, served by the frontend as `/product-images/<key>.webp`), never a URL, so merchants can't make customers' browsers load third-party addresses. Unknown keys are 400.
+- **Demo sign-in:** `app.demo.customer-email` / `merchant-email` name two shared accounts; `POST /api/auth/demo-login {role}` signs in as one without a password (same session-fixation handling as login, CSRF required). ADMIN is never offered, and an email whose account has another role is ignored. The shared demo store may change price, listing, stock and orders, but not product names, descriptions or photos, and may not add products (403), because every visitor sees them.
+- **Demo data:** `infrastructure/demo-data/seed_demo.py` creates stores, products, customers and orders through the public API only (see DEPLOYMENT.md).
+
 ---
 
 ## 10. Testing strategy
@@ -280,4 +286,4 @@ Deliberately avoided: event sourcing, a separate CQRS read database, saga or wor
 4. Payment simulator, attempts, webhooks, funding decision, UNKNOWN and reconciliation.
 5. Merchant decisions and fulfilment, expiry and deadline jobs.
 6. Refunds; outbox relay and Kafka consumers.
-7. Admin monitoring, simulator panel, demo data.
+7. Admin monitoring, simulator panel, demo data. (Dashboard, demo data and demo sign-in done 2026-12-21; the simulator panel is not built.)

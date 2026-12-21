@@ -2,6 +2,7 @@ package com.merchantcommerce.platform.merchant;
 
 import java.time.Clock;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +92,16 @@ class MerchantService implements MerchantDirectory {
     @Transactional(readOnly = true)
     public Optional<UUID> merchantIdOwnedBy(UUID userId) {
         return merchants.findByOwnerUserId(userId).map(Merchant::getId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<MerchantStatus, Long> countByStatus() {
+        Map<MerchantStatus, Long> counts = new EnumMap<>(MerchantStatus.class);
+        for (MerchantStatus status : MerchantStatus.values()) {
+            counts.put(status, merchants.countByStatus(status));
+        }
+        return counts;
     }
 
     @Override

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.merchantcommerce.platform.common.web.NotFoundException;
+import com.merchantcommerce.platform.refund.api.RefundMonitoring;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -21,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
  * do not exist (PRD open question 9 is still open, so nothing may close one but success).
  */
 @Service
-class AdminRefundService {
+class AdminRefundService implements RefundMonitoring {
 
     record AttemptView(UUID id, String status, long amountPaise, boolean byAdmin, String failureReason,
                        Instant createdAt, Instant completedAt, Instant unknownSince, Instant nextCheckAt) {
@@ -39,12 +40,27 @@ class AdminRefundService {
     }
 
     /** Outstanding obligations that have failed, are escalated or have an UNKNOWN attempt. */
+    private static final String NEEDS_ATTENTION = """
+            o.status = 'OUTSTANDING' AND (o.escalated_at IS NOT NULL OR o.failed_attempts > 0
+                OR EXISTS (SELECT 1 FROM refund_attempt a WHERE a.obligation_id = o.id AND a.status = 'UNKNOWN'))
+            """;
+
     @Transactional(readOnly = true)
     List<ObligationView> needingAttention() {
-        return list("""
-                o.status = 'OUTSTANDING' AND (o.escalated_at IS NOT NULL OR o.failed_attempts > 0
-                    OR EXISTS (SELECT 1 FROM refund_attempt a WHERE a.obligation_id = o.id AND a.status = 'UNKNOWN'))
-                """, Map.of());
+        return list(NEEDS_ATTENTION, Map.of());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RefundHealth health() {
+        return jdbc.sql("""
+                SELECT count(*) FILTER (WHERE o.status = 'OUTSTANDING') AS outstanding,
+                       count(*) FILTER (WHERE %s) AS attention,
+                       COALESCE(sum(o.amount_paise) FILTER (WHERE o.status = 'REFUNDED'), 0) AS refunded
+                FROM refund_obligation o
+                """.formatted(NEEDS_ATTENTION))
+            .query((rs, i) -> new RefundHealth(rs.getLong("outstanding"), rs.getLong("attention"), rs.getLong("refunded")))
+            .single();
     }
 
     @Transactional(readOnly = true)

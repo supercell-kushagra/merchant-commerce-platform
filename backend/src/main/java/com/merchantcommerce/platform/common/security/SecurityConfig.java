@@ -67,7 +67,8 @@ public class SecurityConfig {
                 // The servlet container forwards errors (e.g. a CSRF 403) to /error. Without this,
                 // that forward is itself denied and the client sees 401 instead of the real status.
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/csrf").permitAll()
+                .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/csrf",
+                        "/api/auth/demo-accounts", "/api/auth/demo-login").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/merchant-applications").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/catalog/**").permitAll()
                 .requestMatchers("/actuator/health/**").permitAll()

@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.merchantcommerce.platform.outbox.api.EventPipeline;
+
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -19,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
  * (how stale the oldest is) and {@code events_dead_letters} (messages consumers gave up on).
  */
 @Component
-class EventHealth {
+class EventHealth implements EventPipeline {
 
     record Summary(long backlog, Instant oldestUnpublishedAt, long deadLetters, List<FailingEvent> failing,
                    List<DeadLetter> recentDeadLetters) {
@@ -63,6 +65,14 @@ class EventHealth {
                     rs.getString("payload"), rs.getString("error"), rs.getTimestamp("received_at").toInstant()))
             .list();
         return new Summary(backlog(), oldestUnpublished(), deadLetters(), failing, deadLetters);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PipelineHealth health() {
+        long failing = jdbc.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL AND publish_attempts > 0")
+                .query(Long.class).single();
+        return new PipelineHealth(backlog(), failing, deadLetters());
     }
 
     long backlog() {

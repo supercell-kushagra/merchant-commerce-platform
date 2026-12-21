@@ -25,6 +25,8 @@ interface MerchantRepository extends JpaRepository<Merchant, UUID> {
     @Query("select m.id from Merchant m where m.status = :status")
     List<UUID> findIdsByStatus(MerchantStatus status);
 
+    long countByStatus(MerchantStatus status);
+
     List<Merchant> findByIdIn(Collection<UUID> ids);
 
     List<Merchant> findAllByOrderByCreatedAtDesc();

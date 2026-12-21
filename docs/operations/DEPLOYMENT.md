@@ -81,6 +81,32 @@ cat release.env                      # which commit is live
 docker stats --no-stream             # memory per container
 ```
 
+## Demo data and one-click demo sign-in
+
+The marketplace starts empty. `infrastructure/demo-data/seed_demo.py` fills it with four stores, 24 products with photos, three customers and nine orders in different states (one rejected and refunded). It uses only the public API, like a browser, so every rule still applies and the events flow through Kafka. It refuses to run twice.
+
+The shared **demo store** may not add products or change their names, descriptions or photos once it is the demo account, so seed **before** turning on demo sign-in:
+
+```bash
+# 0. From a local clone: copy the script to the server.
+scp infrastructure/demo-data/seed_demo.py deploy@SERVER_IP:/srv/merchant-commerce/
+
+# 1. On the server, using the admin login from .env (Python 3 comes with Ubuntu).
+cd /srv/merchant-commerce
+set -a; . ./.env; set +a
+BASE_URL=https://PUBLIC_HOST ADMIN_EMAIL="$BOOTSTRAP_ADMIN_EMAIL" ADMIN_PASSWORD="$BOOTSTRAP_ADMIN_PASSWORD" \
+  DEMO_CUSTOMER_EMAIL=demo.customer@example.com DEMO_MERCHANT_EMAIL=terracotta-lane@example.com \
+  python3 seed_demo.py
+
+# 2. Turn on one-click demo sign-in (the same two emails) and restart the backend.
+printf 'DEMO_CUSTOMER_EMAIL=demo.customer@example.com\nDEMO_MERCHANT_EMAIL=terracotta-lane@example.com\n' >> .env
+docker compose --env-file .env --env-file release.env up -d backend
+```
+
+Every account the script creates gets a random password that is never shown; visitors use the **Try the demo** buttons on the login page. There is no demo administrator, on purpose. To turn demo sign-in off, remove the two lines and restart the backend.
+
+Product photos are CC0 images from the WordPress Photo Directory, bundled in `frontend/public/product-images/` (sources in its `CREDITS.md`).
+
 ## Rollback
 
 Pick an earlier commit SHA from GitHub (its images are already in the registry):

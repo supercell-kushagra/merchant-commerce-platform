@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import { ProductPhoto } from '../components/ProductPhoto'
 import { formatPaise } from '../lib/money'
 
 type ProductCard = {
@@ -12,6 +13,7 @@ type ProductCard = {
   merchantId: string
   merchantName: string
   available: number
+  imageKey: string | null
 }
 
 type ProductPage = { items: ProductCard[]; page: number; size: number; totalItems: number }
@@ -25,7 +27,7 @@ function AddToCart({ product }: { product: ProductCard }) {
   const [state, setState] = useState<'idle' | 'added' | 'error'>('idle')
 
   if (!user) {
-    return <Link to="/login" className="text-sm underline">Log in to buy</Link>
+    return <Link to="/login" className="text-sm text-slate-600 underline underline-offset-2 hover:text-slate-900">Log in to buy</Link>
   }
   if (user.role !== 'CUSTOMER' || product.available === 0) {
     return null
@@ -42,7 +44,7 @@ function AddToCart({ product }: { product: ProductCard }) {
     return <Link to="/cart" className="text-sm text-emerald-700 underline">In cart · view</Link>
   }
   return (
-    <button onClick={() => void add()} className="rounded bg-slate-900 px-3 py-1 text-sm text-white">
+    <button onClick={() => void add()} className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700">
       {state === 'error' ? 'Try again' : 'Add to cart'}
     </button>
   )
@@ -80,18 +82,18 @@ export function CatalogPage() {
     <div className="mx-auto mt-8 max-w-5xl space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold">Products</h1>
-          <p className="text-sm text-slate-500">From every merchant on the marketplace.</p>
+          <h1 className="text-2xl font-semibold tracking-tight">Shop independent stores</h1>
+          <p className="mt-1 text-sm text-slate-500">Ceramics, tea and coffee, home textiles and plants. Buy from several stores in one checkout.</p>
         </div>
         <form onSubmit={onSearch} className="flex gap-2">
           <input
-            className="w-64 rounded border border-slate-300 px-3 py-2"
+            className="w-64 rounded-md border border-slate-300 bg-white px-3 py-2"
             placeholder="Search products"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             maxLength={100}
           />
-          <button className="rounded bg-slate-900 px-4 py-2 text-white">Search</button>
+          <button className="rounded-md bg-slate-900 px-4 py-2 text-white hover:bg-slate-700">Search</button>
         </form>
       </div>
 
@@ -102,21 +104,26 @@ export function CatalogPage() {
         </p>
       )}
 
-      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {result?.items.map((product) => (
-          <li key={product.id} className="flex flex-col rounded-lg border border-slate-200 bg-white p-4">
-            <p className="text-xs uppercase tracking-wide text-slate-500">{product.merchantName}</p>
-            <h2 className="mt-1 font-medium">{product.name}</h2>
-            <p className="mt-1 line-clamp-3 flex-1 text-sm text-slate-600">{product.description}</p>
-            <div className="mt-3 flex items-center justify-between">
-              <span className="text-lg font-semibold">{formatPaise(product.pricePaise)}</span>
-              {product.available > 0 ? (
-                <span className="text-sm text-emerald-700">{product.available} in stock</span>
-              ) : (
-                <span className="text-sm text-slate-400">Out of stock</span>
-              )}
+          <li key={product.id} className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <ProductPhoto imageKey={product.imageKey} name={product.name} className="rounded-none" />
+            <div className="flex flex-1 flex-col p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{product.merchantName}</p>
+              <h2 className="mt-1 font-medium leading-snug">{product.name}</h2>
+              <p className="mt-1 line-clamp-2 flex-1 text-sm text-slate-600">{product.description}</p>
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-lg font-semibold">{formatPaise(product.pricePaise)}</p>
+                  {product.available > 0 ? (
+                    <p className="text-xs text-emerald-700">{product.available} in stock</p>
+                  ) : (
+                    <p className="text-xs text-slate-400">Out of stock</p>
+                  )}
+                </div>
+                <AddToCart product={product} />
+              </div>
             </div>
-            <div className="mt-3 flex justify-end"><AddToCart product={product} /></div>
           </li>
         ))}
       </ul>

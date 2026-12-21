@@ -7,5 +7,5 @@ import java.util.UUID;
  * if the product is listed and its merchant is ACTIVE (a suspended merchant blocks new checkouts).
  */
 public record ProductSnapshot(UUID id, UUID merchantId, String merchantName, String name,
-                              long pricePaise, boolean purchasable) {
+                              long pricePaise, boolean purchasable, String imageKey) {
 }

@@ -37,6 +37,9 @@ class Product implements Persistable<UUID> {
     @Column(nullable = false)
     private boolean listed;
 
+    @Column(name = "image_key")
+    private String imageKey;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -50,7 +53,8 @@ class Product implements Persistable<UUID> {
         // for JPA
     }
 
-    static Product create(UUID merchantId, String name, String description, long pricePaise, boolean listed, Instant now) {
+    static Product create(UUID merchantId, String name, String description, long pricePaise, boolean listed,
+                          String imageKey, Instant now) {
         Product product = new Product();
         product.id = UUID.randomUUID();
         product.merchantId = merchantId;
@@ -58,17 +62,19 @@ class Product implements Persistable<UUID> {
         product.description = description;
         product.pricePaise = pricePaise;
         product.listed = listed;
+        product.imageKey = imageKey;
         product.createdAt = now;
         product.updatedAt = now;
         product.isNew = true;
         return product;
     }
 
-    void update(String name, String description, long pricePaise, boolean listed, Instant now) {
+    void update(String name, String description, long pricePaise, boolean listed, String imageKey, Instant now) {
         this.name = name;
         this.description = description;
         this.pricePaise = pricePaise;
         this.listed = listed;
+        this.imageKey = imageKey;
         this.updatedAt = now;
     }
 
@@ -100,6 +106,10 @@ class Product implements Persistable<UUID> {
 
     boolean isListed() {
         return listed;
+    }
+
+    String getImageKey() {
+        return imageKey;
     }
 
     Instant getCreatedAt() {
