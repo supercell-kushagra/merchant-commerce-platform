@@ -12,6 +12,19 @@
 	reverse_proxy merchant-commerce-web:80
 }
 
+# Team Chat (its own repository). CHAT_HOST must be set in .env before this file is copied to the server:
+# without it this block has no address and Caddy refuses the whole file, the marketplace included.
+{$CHAT_HOST} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+	}
+	reverse_proxy team-chat-web:80
+}
+
 # The bare domain will be the portfolio site. Until it exists, send visitors to the marketplace.
 # 302 (temporary) on purpose, so browsers don't remember it once the portfolio replaces it.
 {$ROOT_HOST}, www.{$ROOT_HOST} {
