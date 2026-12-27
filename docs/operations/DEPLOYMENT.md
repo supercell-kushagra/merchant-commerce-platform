@@ -40,7 +40,7 @@ scp infrastructure/edge/.env.example deploy@SERVER_IP:/srv/edge/.env   # then ed
 ssh deploy@SERVER_IP 'cd /srv/edge && docker compose up -d'
 ```
 
-`/srv/edge/.env` holds `ROOT_HOST` (the bare domain), `MARKETPLACE_HOST` and `MARKETPLACE_OLD_HOST` (a previous address, redirected permanently). Before a real domain existed this project used `marketplace.<ip-with-dashes>.sslip.io` for all three.
+`/srv/edge/.env` holds `ROOT_HOST` (the bare domain), `MARKETPLACE_HOST`, `MARKETPLACE_OLD_HOST` (a previous address, redirected permanently) and `CHAT_HOST` (Team Chat; leave it blank if the server doesn't run it). The first three must be set, and no two may be the same: otherwise Caddy refuses the whole file and every site is down. Without a real domain, use different `sslip.io` names, for example `<ip-with-dashes>.sslip.io`, `marketplace.<ip-with-dashes>.sslip.io` and `old.<ip-with-dashes>.sslip.io`.
 
 Until the first deployment, the hostname returns 502: Caddy is running but the web container does not exist yet.
 
@@ -128,7 +128,7 @@ Rollback restores code, not data: a migration that already ran stays applied. Mi
 Done 2026-12-21: the domain is `kushagrarawat.dev` (Porkbun), the marketplace is at `https://marketplace.kushagrarawat.dev`.
 
 1. At the domain registrar, delete the default parking records and add DNS `A` records for `@` (empty host) and `*`, both pointing to the server IP. Check with `dig +short A marketplace.<domain> @1.1.1.1`.
-2. On the server: copy the current `Caddyfile` from `infrastructure/edge/`, set `ROOT_HOST`, `MARKETPLACE_HOST` and `MARKETPLACE_OLD_HOST` (the old address) in `/srv/edge/.env`, then `cd /srv/edge && docker compose up -d --force-recreate`. The logs should show "certificate obtained successfully" for each name.
+2. On the server: set `ROOT_HOST`, `MARKETPLACE_HOST`, `MARKETPLACE_OLD_HOST` (the old address) and `CHAT_HOST` in `/srv/edge/.env`, copy the current `Caddyfile` from `infrastructure/edge/`, then `cd /srv/edge && docker compose up -d --force-recreate` (a plain restart keeps the old variables). The logs should show "certificate obtained successfully" for each name.
 3. In GitHub, change the `PUBLIC_HOST` variable (environment `production`), so the deploy job checks the new address.
 
 Caddy requests and renews the certificates automatically. The bare domain and `www.` redirect to the marketplace with a temporary 302 until the portfolio site exists; the old sslip.io address redirects permanently (301), so links already shared keep working. Session cookies are tied to the hostname, so visitors sign in again once after the move.

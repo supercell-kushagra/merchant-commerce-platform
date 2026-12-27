@@ -1,5 +1,6 @@
-# One block per project. Hostnames come from /srv/edge/.env, so moving to another domain means
-# editing .env and restarting this container: no code change.
+# One block per project. Hostnames come from /srv/edge/.env, so moving to another domain means editing
+# .env and recreating this container: no code change. Restarting it is not enough, because a container
+# keeps the variables it was created with. Use: docker compose up -d --force-recreate
 
 {$MARKETPLACE_HOST} {
 	encode zstd gzip
@@ -12,9 +13,10 @@
 	reverse_proxy merchant-commerce-web:80
 }
 
-# Team Chat (its own repository). CHAT_HOST must be set in .env before this file is copied to the server:
-# without it this block has no address and Caddy refuses the whole file, the marketplace included.
-{$CHAT_HOST} {
+# Team Chat (its own repository). Caddy refuses the whole file, the marketplace included, if a block has no
+# address. The second name is there so a missing or blank CHAT_HOST only leaves chat out. No visitor lands
+# on it: .invalid names never resolve, and http:// stops Caddy from requesting a certificate for it.
+{$CHAT_HOST}, http://chat.invalid {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
