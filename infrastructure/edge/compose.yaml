@@ -17,8 +17,9 @@ services:
       # Certificates live here; losing them only means Caddy requests new ones.
       - caddy-data:/data
       - caddy-config:/config
-    # Every chat connection passes through here too. 1000 of them filled 128 MB.
-    mem_limit: 256m
+    # Every chat connection passes through here too and holds 64 KB. With 256 MB, 1000 of them left so little
+    # room that Caddy spent most of its CPU time looking for memory to free.
+    mem_limit: 512m
     networks: [edge]
 
 volumes:
