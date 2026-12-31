@@ -47,9 +47,31 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  proxy:
+    name: Proxy files (validate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # CI doesn't copy this file to the server. Without a check here, a mistake in it would first show up
+      # there, as every site going down. The second run proves that a project without a hostname is left
+      # out and doesn't stop the others.
+      - name: Edge proxy
+        run: |
+          validate() {
+            docker run --rm --env-file infrastructure/edge/.env.example "$@" \
+              -v "$PWD/infrastructure/edge/Caddyfile:/etc/caddy/Caddyfile:ro" \
+              caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+          }
+          validate
+          validate -e CHAT_HOST=
+      - name: Web container
+        run: |
+          docker run --rm -v "$PWD/frontend/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+
   images:
     name: Build and push ARM images
-    needs: [backend, frontend]
+    needs: [backend, frontend, proxy]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     # The server is ARM (aarch64). An ARM runner builds natively: no emulation, no cross-compiling.
     runs-on: ubuntu-24.04-arm

@@ -193,7 +193,7 @@ Every state change is committed before any external call. Anything left in progr
 - **Roles:** `CUSTOMER`, `MERCHANT` (linked to one merchant), `ADMIN` (single tier, per PRD).
 - **Resource-level authorization:** every query is scoped by the owner (customer ID or merchant ID). Another user's resource returns **404**, not 403, so existence is not revealed.
 - **Webhooks:** separate security filter chain; no user session; signature verified over the raw request body before anything is parsed or stored. Implemented: HMAC-SHA256 over `timestamp.body`, constant-time comparison, 5-minute timestamp tolerance; the secret is `app.payments.webhook-secret`, or a random per-process secret for the in-process simulator.
-- **Same origin:** the SPA and API are served from one origin through Caddy, which avoids CORS and cross-site cookie problems.
+- **Same origin:** the SPA and API are served from one origin through Caddy, which avoids CORS and cross-site cookie problems. Other projects run on sibling subdomains, and a browser sends the session cookie along with their requests too, so the edge proxy refuses state-changing requests that come from a sibling (`Sec-Fetch-Site: same-site`).
 - **Secrets:** environment variables only, never committed.
 
 ---
@@ -239,7 +239,7 @@ Every PRD acceptance criterion maps to at least one automated test.
                     └──────────── "internal" network, project-only ─────────┘   /srv/merchant-commerce
   ```
 
-  Only the edge Caddy publishes host ports (80/443); everything else is reachable only on Docker networks, because Docker's published ports bypass the host firewall. HTTPS ends at the edge; the web container trusts its `X-Forwarded-*` headers so the backend knows the original request was HTTPS (secure cookies). Every container has a memory limit; the JVM sizes its heap from it.
+  Only the edge Caddy publishes host ports (80/443); everything else is reachable only on Docker networks, because Docker's published ports bypass the host firewall. HTTPS ends at the edge; the web container trusts its `X-Forwarded-*` headers so the backend knows the original request was HTTPS (secure cookies). The edge drops any `X-Forwarded-*` headers a visitor sends and sets its own. Every container has a memory limit; the JVM sizes its heap from it.
 - **CI/CD:** GitHub Actions runs tests on every push. On `main`, it then builds ARM images natively on an ARM runner, pushes them to GitHub Container Registry tagged with the commit SHA, copies the compose file to the server over SSH, runs `deploy.sh <sha>` there (pull, restart) and smoke-tests `/actuator/health` over HTTPS. Rollback = `deploy.sh <older-sha>` on the server. Runbook: [DEPLOYMENT.md](../operations/DEPLOYMENT.md).
 - **Payment provider:** a built-in simulator adapter behind the `PaymentGateway` port, with an admin-visible control panel to trigger timeouts, late captures and duplicate callbacks. A real provider can be added behind the same port later.
 

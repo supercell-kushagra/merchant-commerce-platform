@@ -1,15 +1,49 @@
 # One block per project. Hostnames come from /srv/edge/.env, so moving to another domain means editing
 # .env and recreating this container: no code change. Restarting it is not enough, because a container
 # keeps the variables it was created with. Use: docker compose up -d --force-recreate
+{
+	# Caddy logs the address of every request that fails. A Team Chat attachment link carries a signature
+	# that opens the file for anyone for five minutes, so keep it out of the log.
+	log {
+		format filter {
+			request>uri query {
+				replace X-Amz-Signature REDACTED
+			}
+			request>headers>Referer delete
+			wrap json
+		}
+	}
+}
 
-{$MARKETPLACE_HOST} {
+# What every project gets: "import project" in its block.
+(project) {
 	encode zstd gzip
+
+	# defer: set as the answer leaves, replacing the app's own copies. Without it, both would be sent.
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "DENY"
+		defer
 	}
+
+	# The apps believe the X-Forwarded-* headers. Caddy replaces -For, -Proto and -Host with the real values
+	# but would pass on any other, such as a wrong -Port, which breaks chat's live connection. Drop them all
+	# first; Caddy then adds its own three.
+	request_header -X-Forwarded-*
+
+	# The projects share a parent domain, so a browser sends a project's session along with requests made by
+	# another project's page. Only a project's own pages may change its data.
+	@other_project {
+		not method GET HEAD OPTIONS
+		header Sec-Fetch-Site same-site
+	}
+	respond @other_project 403
+}
+
+{$MARKETPLACE_HOST} {
+	import project
 	reverse_proxy merchant-commerce-web:80
 }
 
@@ -17,13 +51,7 @@
 # address. The second name is there so a missing or blank CHAT_HOST only leaves chat out. No visitor lands
 # on it: .invalid names never resolve, and http:// stops Caddy from requesting a certificate for it.
 {$CHAT_HOST}, http://chat.invalid {
-	encode zstd gzip
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		X-Frame-Options "DENY"
-	}
+	import project
 	reverse_proxy team-chat-web:80
 }
 

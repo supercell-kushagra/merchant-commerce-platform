@@ -6,7 +6,7 @@ How the demo environment is built, deployed, checked and rolled back. Architectu
 
 | Where | What | Managed by |
 |---|---|---|
-| `/srv/edge` on the server | Shared Caddy reverse proxy (ports 80/443, HTTPS certificates) | By hand, rarely changes |
+| `/srv/edge` on the server | Shared Caddy reverse proxy (ports 80/443, HTTPS certificates) | [By hand](#updating-the-edge-proxy), rarely changes |
 | `/srv/merchant-commerce` | `compose.yaml`, `deploy.sh`, `.env` (secrets), `release.env` (current version) | Deploy job (except `.env`) |
 | GitHub Container Registry | `merchant-commerce-backend` and `merchant-commerce-web` images, tagged with the Git commit SHA | `images` CI job |
 
@@ -74,6 +74,27 @@ Push to `main`. CI runs the tests, then:
 
 Database migrations run automatically when the backend starts (Flyway). A migration that fails stops the new backend from starting, and the health check fails the deploy.
 
+## Updating the edge proxy
+
+CI checks the Caddyfile in `infrastructure/edge/` but doesn't copy it to the server: the proxy serves every project, so it is updated by hand. Caddy refuses a file with a mistake in it, and then every site is down. So put the new file next to the live one, and switch only once Caddy has accepted it with the server's own `.env`:
+
+```bash
+# From a local clone of this repository:
+scp infrastructure/edge/compose.yaml deploy@SERVER_IP:/srv/edge/
+scp infrastructure/edge/Caddyfile deploy@SERVER_IP:/srv/edge/Caddyfile.new
+
+# On the server:
+cd /srv/edge
+diff Caddyfile Caddyfile.new
+docker compose run --rm --no-deps -v ./Caddyfile.new:/tmp/Caddyfile:ro caddy caddy validate --config /tmp/Caddyfile \
+  && cp Caddyfile Caddyfile.previous && cp Caddyfile.new Caddyfile \
+  && docker compose up -d --force-recreate
+```
+
+Every site is unreachable for a second or two. To go back: `cp Caddyfile.previous Caddyfile && docker compose up -d --force-recreate`.
+
+After changing only `.env`, run just the last command. A plain `docker compose restart` isn't enough: a container keeps the variables it was created with.
+
 ## Checks and logs (on the server)
 
 ```bash
@@ -128,7 +149,7 @@ Rollback restores code, not data: a migration that already ran stays applied. Mi
 Done 2026-12-21: the domain is `kushagrarawat.dev` (Porkbun), the marketplace is at `https://marketplace.kushagrarawat.dev`.
 
 1. At the domain registrar, delete the default parking records and add DNS `A` records for `@` (empty host) and `*`, both pointing to the server IP. Check with `dig +short A marketplace.<domain> @1.1.1.1`.
-2. On the server: set `ROOT_HOST`, `MARKETPLACE_HOST`, `MARKETPLACE_OLD_HOST` (the old address) and `CHAT_HOST` in `/srv/edge/.env`, copy the current `Caddyfile` from `infrastructure/edge/`, then `cd /srv/edge && docker compose up -d --force-recreate` (a plain restart keeps the old variables). The logs should show "certificate obtained successfully" for each name.
+2. On the server: set `ROOT_HOST`, `MARKETPLACE_HOST`, `MARKETPLACE_OLD_HOST` (the old address) and `CHAT_HOST` in `/srv/edge/.env`, then [update the edge proxy](#updating-the-edge-proxy). The logs should show "certificate obtained successfully" for each name.
 3. In GitHub, change the `PUBLIC_HOST` variable (environment `production`), so the deploy job checks the new address.
 
 Caddy requests and renews the certificates automatically. The bare domain and `www.` redirect to the marketplace with a temporary 302 until the portfolio site exists; the old sslip.io address redirects permanently (301), so links already shared keep working. Session cookies are tied to the hostname, so visitors sign in again once after the move.
