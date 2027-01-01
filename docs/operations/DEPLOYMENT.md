@@ -40,7 +40,7 @@ scp infrastructure/edge/.env.example deploy@SERVER_IP:/srv/edge/.env   # then ed
 ssh deploy@SERVER_IP 'cd /srv/edge && docker compose up -d'
 ```
 
-`/srv/edge/.env` holds `ROOT_HOST` (the bare domain), `MARKETPLACE_HOST`, `MARKETPLACE_OLD_HOST` (a previous address, redirected permanently) and `CHAT_HOST` (Team Chat; leave it blank if the server doesn't run it). The first three must be set, and no two may be the same: otherwise Caddy refuses the whole file and every site is down. Without a real domain, use different `sslip.io` names, for example `<ip-with-dashes>.sslip.io`, `marketplace.<ip-with-dashes>.sslip.io` and `old.<ip-with-dashes>.sslip.io`.
+`/srv/edge/.env` holds `ROOT_HOST` (the bare domain), `MARKETPLACE_HOST`, `MARKETPLACE_OLD_HOST` (a previous address, redirected permanently) and `CHAT_HOST`, `SUPPORT_HOST` and `REVIEW_HOST` (the other projects; leave one blank if the server doesn't run it). The first three must be set, and no two may be the same: otherwise Caddy refuses the whole file and every site is down. Without a real domain, use different `sslip.io` names, for example `<ip-with-dashes>.sslip.io`, `marketplace.<ip-with-dashes>.sslip.io` and `old.<ip-with-dashes>.sslip.io`.
 
 Until the first deployment, the hostname returns 502: Caddy is running but the web container does not exist yet.
 

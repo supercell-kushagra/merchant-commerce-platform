@@ -55,6 +55,17 @@
 	reverse_proxy team-chat-web:80
 }
 
+# The support agent and the review agent (their own repositories), in the same way.
+{$SUPPORT_HOST}, http://support.invalid {
+	import project
+	reverse_proxy support-agent-web:80
+}
+
+{$REVIEW_HOST}, http://review.invalid {
+	import project
+	reverse_proxy review-agent-web:80
+}
+
 # The bare domain will be the portfolio site. Until it exists, send visitors to the marketplace.
 # 302 (temporary) on purpose, so browsers don't remember it once the portfolio replaces it.
 {$ROOT_HOST}, www.{$ROOT_HOST} {

@@ -63,7 +63,7 @@ jobs:
               caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
           }
           validate
-          validate -e CHAT_HOST=
+          validate -e CHAT_HOST= -e SUPPORT_HOST= -e REVIEW_HOST=
       - name: Web container
         run: |
           docker run --rm -v "$PWD/frontend/Caddyfile:/etc/caddy/Caddyfile:ro" \

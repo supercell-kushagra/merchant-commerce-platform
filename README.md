@@ -12,6 +12,8 @@ The project focuses on the backend problems that make this hard:
 
 **Live demo:** https://marketplace.kushagrarawat.dev (one-click sign-in as a customer or a merchant on the login page).
 
+**Built around it:** an [AI support agent](https://github.com/supercell-kushagra/support-agent-platform) in Python answers questions about orders and asks a person before it cancels anything, through the `helpdesk` module here. A [review agent](https://github.com/supercell-kushagra/pr-review-agent) is measured on changes to this code.
+
 > **Status:** in active development. Implemented so far: authentication with three roles; merchant onboarding, products and stock; cart and checkout with stock reservation and expiry; payments through a simulated provider with signed webhooks and reconciliation; merchant accept/reject, shipping and delivery with a response deadline, and admin cancellation; refunds paid back automatically with retries, reconciliation and admin escalation. Events are published to Kafka through a transactional outbox and consumed idempotently (immediate refund trigger, admin order timeline), with dead-letter topics. An admin dashboard shows trading, the order pipeline and anything needing attention; the live site has demo stores with product photos and one-click demo sign-in as a customer or a merchant. See [Build order](docs/architecture/ARCHITECTURE.md#14-build-order).
 
 ## Architecture
