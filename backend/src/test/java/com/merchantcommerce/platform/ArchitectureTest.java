@@ -60,6 +60,12 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule otherModulesOnlyUseTheOutboxApiPackage = onlyApiOf("outbox");
 
+    /** The helpdesk only brings the other modules together for the support application. */
+    @ArchTest
+    static final ArchRule nothingDependsOnTheHelpdesk = noClasses()
+            .that().resideOutsideOfPackage("com.merchantcommerce.platform.helpdesk..")
+            .should().dependOnClassesThat().resideInAPackage("com.merchantcommerce.platform.helpdesk..");
+
     /** ops is a read model built from events: nothing may depend on it. */
     @ArchTest
     static final ArchRule nothingDependsOnOps = noClasses()

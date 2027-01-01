@@ -2,6 +2,7 @@ package com.merchantcommerce.platform.identity;
 
 import java.time.Clock;
 import java.util.Locale;
+import java.util.UUID;
 
 import com.merchantcommerce.platform.common.web.ConflictException;
 import com.merchantcommerce.platform.identity.api.AccountRegistration;
@@ -62,6 +63,13 @@ class UserAccountService implements UserDetailsService, AccountRegistration {
     @Transactional
     public AuthenticatedUser registerMerchantAccount(String email, String rawPassword, String displayName) {
         return register(email, rawPassword, displayName, Role.MERCHANT);
+    }
+
+    /** The password is random and thrown away, so it never leaves this method. */
+    @Override
+    @Transactional
+    public AuthenticatedUser registerSampleCustomer(String displayName) {
+        return register("sample-" + UUID.randomUUID() + "@samples.invalid", UUID.randomUUID().toString(), displayName, Role.CUSTOMER);
     }
 
     @Transactional(readOnly = true)

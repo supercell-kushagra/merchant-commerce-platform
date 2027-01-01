@@ -68,8 +68,16 @@ services:
       # One-click demo sign-in on the login page; leave empty to turn it off (see DEPLOYMENT.md).
       DEMO_CUSTOMER_EMAIL: ${DEMO_CUSTOMER_EMAIL:-}
       DEMO_MERCHANT_EMAIL: ${DEMO_MERCHANT_EMAIL:-}
+      # The separate support site (see DEPLOYMENT.md). Empty: no "Get help" button and no way in for it.
+      SUPPORT_SITE_URL: ${SUPPORT_SITE_URL:-}
+      SUPPORT_SERVICE_TOKEN: ${SUPPORT_SERVICE_TOKEN:-}
+      SUPPORT_SAMPLES: ${SUPPORT_SAMPLES:-false}
     mem_limit: 1g
-    networks: [internal]
+    networks:
+      internal:
+      support:
+        # The name the support application uses to reach this backend.
+        aliases: [marketplace-backend]
 
   web:
     image: ghcr.io/supercell-kushagra/merchant-commerce-web:${IMAGE_TAG:?set IMAGE_TAG}
@@ -88,6 +96,9 @@ volumes:
 
 networks:
   internal: {}
+  # Shared with the support application, and with nothing else: the database and Kafka are not on it.
+  support:
+    name: marketplace-support
   edge:
     external: true
     name: edge

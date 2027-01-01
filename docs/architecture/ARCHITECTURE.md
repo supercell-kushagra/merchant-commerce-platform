@@ -65,6 +65,7 @@ Each piece of state has exactly one owning module. Only the owner writes its tab
 | **paymentsim** | The simulated provider's charges and pending webhooks (stands in for an external system) | Implements the `PaymentGateway` and `RefundGateway` ports; sends signed payment webhooks over HTTP. Nothing depends on it except through the port |
 | **refund** | Refund obligations (unique per trigger), refund attempts, retry schedule | Create obligation; start attempt with capacity reserved; record outcome; retry with backoff; reconcile; escalate; admin retry |
 | **audit** | Append-only admin action log | Record inside the caller's transaction; admin query |
+| **helpdesk** | Sign-in passes for the support site, approved support actions (one row per approval) | Way in for the separate support application: read one customer's orders, cancel an accepted merchant order, retry a failed refund, request a payment check; prepared sample orders for its demo |
 | **ops** | Nothing (read-only) | Admin monitoring views: UNKNOWN payments, outstanding refund obligations, alerts, stuck workflows |
 
 Deliberate choices:
@@ -88,6 +89,7 @@ refund   ──► its own RefundGateway port (refund.api), implemented by payme
 catalog  ──► merchant, inventory (create stock row with a product; show availability)
 cart     ──► catalog (product snapshots), inventory (availability)
 inventory──► merchant (resolve the caller's store)
+helpdesk ──► order, payment, refund (their *Support APIs), identity, catalog, inventory (sample orders); nothing depends on it
 everyone ──► identity (current user), audit, platform
 ```
 
@@ -193,6 +195,8 @@ Every state change is committed before any external call. Anything left in progr
 - **Roles:** `CUSTOMER`, `MERCHANT` (linked to one merchant), `ADMIN` (single tier, per PRD).
 - **Resource-level authorization:** every query is scoped by the owner (customer ID or merchant ID). Another user's resource returns **404**, not 403, so existence is not revealed.
 - **Webhooks:** separate security filter chain; no user session; signature verified over the raw request body before anything is parsed or stored. Implemented: HMAC-SHA256 over `timestamp.body`, constant-time comparison, 5-minute timestamp tolerance; the secret is `app.payments.webhook-secret`, or a random per-process secret for the in-process simulator.
+- **Support application:** a separate program, not a person, so it has its own filter chain for `/api/internal/support/**` and sends a long random token instead of a session. The token opens only these paths, and the web container answers 404 for `/api/internal`, so they are reachable only over the private `marketplace-support` Docker network. Every path names the customer, and every order is looked up as that customer's. The two changes it can make need an approval ID: `helpdesk_action` has it as primary key and is written in the change's transaction, so a repeated request changes nothing. Without the settings, all of it is switched off.
+- **Sign-in to the support site:** "Get help" creates a random pass (valid two minutes, for one use, stored only as a hash). It travels behind the `#` of the address, which browsers don't send to servers. The shared demo customer gets no pass, because its visitors would read each other's conversations.
 - **Same origin:** the SPA and API are served from one origin through Caddy, which avoids CORS and cross-site cookie problems. Other projects run on sibling subdomains, and a browser sends the session cookie along with their requests too, so the edge proxy refuses state-changing requests that come from a sibling (`Sec-Fetch-Site: same-site`).
 - **Secrets:** environment variables only, never committed.
 

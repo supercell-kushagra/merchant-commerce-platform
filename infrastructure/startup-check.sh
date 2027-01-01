@@ -21,6 +21,9 @@ services:
   backend:
     restart: "no"
     ports: ["127.0.0.1:18080:8080"]
+networks:
+  support:
+    name: startup-check-support
 YAML
 
 compose() {

@@ -13,4 +13,10 @@ public interface AccountRegistration {
      * @throws com.merchantcommerce.platform.common.web.ConflictException if the email is taken
      */
     AuthenticatedUser registerMerchantAccount(String email, String rawPassword, String displayName);
+
+    /**
+     * Creates a CUSTOMER nobody can sign in as: the owner of prepared sample orders for the support demo.
+     * The address ends in {@code .invalid}, which can never receive mail.
+     */
+    AuthenticatedUser registerSampleCustomer(String displayName);
 }

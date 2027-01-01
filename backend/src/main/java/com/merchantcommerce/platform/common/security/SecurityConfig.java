@@ -75,7 +75,7 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/**").hasRole("ADMIN")
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .requestMatchers("/api/merchant/**").hasRole("MERCHANT")
-                .requestMatchers("/api/cart/**", "/api/checkouts/**", "/api/orders/**").hasRole("CUSTOMER")
+                .requestMatchers("/api/cart/**", "/api/checkouts/**", "/api/orders/**", "/api/support/**").hasRole("CUSTOMER")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
             .csrf(csrf -> csrf.spa())

@@ -68,3 +68,8 @@ app:
     # Shared accounts visitors can sign in to with one click (no admin, ever). Empty turns it off.
     customer-email: ${DEMO_CUSTOMER_EMAIL:}
     merchant-email: ${DEMO_MERCHANT_EMAIL:}
+  helpdesk:
+    # The separate support site. All empty: no "Get help" button and no way in for the support application.
+    site-url: ${SUPPORT_SITE_URL:}
+    service-token: ${SUPPORT_SERVICE_TOKEN:}
+    samples: ${SUPPORT_SAMPLES:false}

@@ -13,6 +13,10 @@
 :80 {
 	encode zstd gzip
 
+	# For the support application only, which reaches the backend directly over a private Docker network.
+	handle /api/internal* {
+		respond 404
+	}
 	handle /api/* {
 		reverse_proxy backend:8080
 	}

@@ -131,6 +131,19 @@ Every account the script creates gets a random password that is never shown; vis
 
 Product photos are CC0 images from the WordPress Photo Directory, bundled in `frontend/public/product-images/` (sources in its `CREDITS.md`).
 
+## Connecting the support site
+
+The support agent is a separate application on the same server. It talks to this backend over the Docker network `marketplace-support`, which this project's compose file creates. Until the settings below exist, there is no "Get help" button and its way in answers 404.
+
+```bash
+# On the server. The same token goes into the support application's .env as MARKETPLACE_TOKEN.
+cd /srv/merchant-commerce
+printf 'SUPPORT_SITE_URL=https://support.example.com\nSUPPORT_SERVICE_TOKEN=%s\nSUPPORT_SAMPLES=true\n' "$(openssl rand -hex 32)" >> .env
+docker compose --env-file .env --env-file release.env up -d backend
+```
+
+Set `SUPPORT_SITE_URL` last, once the support site is up: it makes the button appear. To switch everything off, remove the three lines and run the last command again. To change the token, change it in both files and restart both applications.
+
 ## Rollback
 
 Pick an earlier commit SHA from GitHub (its images are already in the registry):

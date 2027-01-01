@@ -151,10 +151,13 @@ export function OrderDetailPage() {
   const canPay = order.status === 'PENDING_PAYMENT' && (order.paymentStatus === null || order.paymentStatus === 'FAILED')
   return (
     <div className="mx-auto mt-8 max-w-3xl space-y-4">
-      <div>
-        <Link to="/orders" className="text-sm text-slate-500 underline">All orders</Link>
-        <h1 className="mt-1 text-2xl font-semibold">Order {order.id.slice(0, 8)}</h1>
-        <p className="text-slate-600">{label(order.status)} · {formatPaise(order.totalPaise)}</p>
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <Link to="/orders" className="text-sm text-slate-500 underline">All orders</Link>
+          <h1 className="mt-1 text-2xl font-semibold">Order {order.id.slice(0, 8)}</h1>
+          <p className="text-slate-600">{label(order.status)} · {formatPaise(order.totalPaise)}</p>
+        </div>
+        <GetHelp orderId={order.id} />
       </div>
       <PaymentStatus order={order} />
       <Refunds order={order} />
@@ -179,6 +182,44 @@ export function OrderDetailPage() {
           <p className="border-t border-slate-200 px-4 py-2 text-right text-sm text-slate-600">Subtotal {formatPaise(mo.subtotalPaise)}</p>
         </section>
       ))}
+    </div>
+  )
+}
+
+/**
+ * Opens the support site, signed in, with this order selected. Shown only if that site is connected. The
+ * address holds a pass that works once and for two minutes, so it is requested on the click, not before.
+ */
+function GetHelp({ orderId }: { orderId: string }) {
+  const [available, setAvailable] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api<{ available: boolean }>('/api/support').then((s) => setAvailable(s.available)).catch(() => setAvailable(false))
+  }, [])
+
+  async function open() {
+    setBusy(true)
+    setError(null)
+    try {
+      const { url } = await api<{ url: string }>('/api/support/handovers', { method: 'POST', body: { orderId } })
+      window.location.assign(url)
+    } catch {
+      setError('Support could not be opened. Please try again.')
+      setBusy(false)
+    }
+  }
+
+  if (!available) {
+    return null
+  }
+  return (
+    <div className="shrink-0 text-right">
+      <button onClick={() => void open()} disabled={busy} className="rounded border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-50 disabled:opacity-50">
+        {busy ? 'Opening…' : 'Get help'}
+      </button>
+      {error && <p className="mt-1 text-sm text-red-700" role="alert">{error}</p>}
     </div>
   )
 }
