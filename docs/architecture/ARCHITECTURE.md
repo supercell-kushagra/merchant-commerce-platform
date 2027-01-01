@@ -147,7 +147,7 @@ Competing operations take `SELECT … FOR UPDATE` on the serialization row, re-c
 - **Outbox:** domain events are inserted into an `outbox_event` table in the business transaction. A relay polls unpublished rows, publishes to Kafka, and marks them published. Delivery is at-least-once.
 - **Consumers:** each consumer records `(consumer_name, event_id)` in a processed-event table in the same transaction as its own database changes, so redelivery has no effect.
 - **What consumes events in the MVP:** the refund executor (immediate trigger to start a refund attempt; a scheduler sweep is the safety net) and operational projections. Notifications can be added later as another consumer.
-- **Envelope:** `eventId` (UUID), `eventType`, `schemaVersion`, `aggregateType`, `aggregateId`, `occurredAt`, `correlationId`, `payload`.
+- **Envelope:** `eventId` (UUID), `eventType`, `schemaVersion`, `aggregateType`, `aggregateId`, `occurredAt`, `payload`.
 - **Topics:** one per owning aggregate (for example `order.customer-order.v1`), keyed by aggregate ID so events for one order stay in order.
 - **Schema evolution:** JSON, additive changes only, consumers ignore unknown fields. A breaking change gets a new `schemaVersion` (or a new topic). No schema registry in the MVP.
 - **Not used:** Kafka transactions / exactly-once. They do not cover PostgreSQL; the idempotent consumer does.
@@ -158,7 +158,7 @@ Competing operations take `SELECT … FOR UPDATE` on the serialization row, re-c
 - **Topics:** `order.customer-order.v1` (ORDER_PAID, ORDER_EXPIRED, MERCHANT_ORDER_ACCEPTED/REJECTED/SHIPPED/DELIVERED/CANCELLED) and `refund.obligation.v1` (REFUND_OBLIGATION_OPENED, REFUND_ATTEMPT_FAILED, REFUND_SUCCEEDED, REFUND_ESCALATED), 3 partitions each, created at start-up by their owning modules, plus `<topic>.DLT`. Payment events are not published yet: no consumer needs them.
 - **Consumers:** `refund-executor` (starts the refund attempt in the same transaction that records the event as processed) and `ops-order-activity` (module `ops`, an admin timeline per order, V23; nothing may depend on `ops`). On failure: 3 retries with exponential backoff, then `<topic>.DLT` (named explicitly: Spring Kafka 4's default suffix is `-dlt`); malformed envelopes skip the retries. `DeadLetterRecorder` copies dead letters into the database.
 - **Visibility:** `/api/admin/events` and metrics `outbox_backlog`, `outbox_oldest_unpublished_seconds`, `events_dead_letters`.
-- **Deferred:** `correlationId` in the envelope (arrives with tracing); replaying dead letters (admins can see them, not resend them).
+- **Deferred:** a `correlationId` in the envelope (it would arrive with the request IDs in §9); replaying dead letters (admins can see them, not resend them).
 
 ---
 
@@ -169,9 +169,9 @@ Competing operations take `SELECT … FOR UPDATE` on the serialization row, re-c
 | Kind | Where it lives |
 |---|---|
 | Refund attempt retries (minutes to hours) | Database: `next_attempt_at`, attempt count, exponential backoff with jitter, configurable bound. A scheduler picks up due rows. |
-| Short HTTP retries to the provider (seconds) | In-memory, only with the same provider idempotency key |
+| Calls to the provider | Tried once, never in a loop in memory. Without an answer the attempt becomes UNKNOWN, and a scheduled job asks for its status |
 | Kafka consumer failures | Short backoff, then dead-letter topic, which is counted and shown to admins |
-| Outbox relay | Retries indefinitely; backlog size is a metric and alert |
+| Outbox relay | Retries indefinitely; backlog size and age are metrics |
 
 Payment attempts are not retried by the system: a new attempt is a customer action (PRD).
 
@@ -179,7 +179,7 @@ Payment attempts are not retried by the system: a new attempt is a customer acti
 
 No-attempt expiry (15 min) · retry-window expiry (15 min, only if no retry attempt started) · merchant response deadline (24 h default, snapshotted per order) · payment reconciliation and escalation · refund retry, reconciliation and escalation · outbox relay.
 
-Jobs read absolute due timestamps stored on the owning rows, claim work with `FOR UPDATE SKIP LOCKED` so that running two app instances is safe, and process **one aggregate per transaction** through the same command code the API uses. Time comes from an injected `java.time.Clock` so deadlines are testable.
+Jobs read absolute due timestamps stored on the owning rows and process **one aggregate per transaction** through the same command code the API uses. They list the IDs that are due without a lock, then lock each row with `FOR UPDATE` and check again that it is still due. Two app instances can therefore find the same row, but only the first changes it; the second waits for the lock and then does nothing. `SKIP LOCKED` would share the work between instances instead of making one wait. It isn't used, because with one instance there is nothing to share. The outbox relay is the exception: order matters there, so an advisory lock lets only one instance publish at a time (§6). Time comes from an injected `java.time.Clock` so deadlines are testable.
 
 ### Crash recovery
 
@@ -200,10 +200,11 @@ Every state change is committed before any external call. Anything left in progr
 
 ## 9. Observability
 
-- Correlation ID per request (header or generated), added to logs and outbox event headers.
-- Structured JSON logs in deployed environments.
-- Micrometer metrics via Actuator: outbox backlog, dead-letter count, UNKNOWN payment count and age, outstanding and escalated refund obligations, job runs.
-- Actuator health endpoint for deploy checks. Prometheus/Grafana are optional, not part of the MVP.
+- Micrometer metrics via Actuator: the framework's own, plus outbox backlog, age of the oldest unpublished event, and dead-letter count (§6).
+- UNKNOWN payments, outstanding refunds and everything that needs attention are figures on the admin dashboard, not metrics.
+- Actuator health endpoint for deploy checks.
+- Logs are Spring Boot's plain text lines, read with `docker compose logs`.
+- **Not built yet:** a correlation ID per request in logs and events, structured JSON logs, and alerts. Prometheus/Grafana are optional, not part of the MVP.
 
 **Implemented 2026-12-21 (admin dashboard and demo slice):**
 - **Dashboard:** `GET /api/admin/dashboard` in module `ops`, read-only and owning no data. It asks each module through a small read-only API: `order.api.OrderStatistics` (paid orders and value per day for 14 days, grouped by the calendar day in `Asia/Kolkata`, plus customer and merchant orders by status), `MerchantDirectory.countByStatus`, `payment.api.PaymentMonitoring`, `refund.api.RefundMonitoring` and `outbox.api.EventPipeline`. Paid value counts on the day the payment was captured, before refunds.
