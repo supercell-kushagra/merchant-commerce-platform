@@ -148,8 +148,11 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ssh "$TARGET" "docker login ghcr.io -u '${{ github.actor }}' --password-stdin" <<< "$REGISTRY_TOKEN"
-          ssh "$TARGET" "bash $APP_DIR/deploy.sh ${{ github.sha }}; status=\$?; docker logout ghcr.io; exit \$status"
+          # A sign-in of its own: other projects deploy to this server as the same user, and the two would otherwise
+          # replace each other's.
+          own="export DOCKER_CONFIG=$APP_DIR/.docker"
+          ssh "$TARGET" "$own; docker login ghcr.io -u '${{ github.actor }}' --password-stdin" <<< "$REGISTRY_TOKEN"
+          ssh "$TARGET" "$own; bash $APP_DIR/deploy.sh ${{ github.sha }}; status=\$?; docker logout ghcr.io; exit \$status"
       - name: Smoke test over HTTPS
         run: |
           for i in $(seq 1 30); do
