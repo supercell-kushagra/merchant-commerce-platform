@@ -199,6 +199,13 @@ function GetHelp({ orderId }: { orderId: string }) {
     api<{ available: boolean }>('/api/support').then((s) => setAvailable(s.available)).catch(() => setAvailable(false))
   }, [])
 
+  // The browser's Back button can show this page exactly as it was left: with a button that is still busy.
+  useEffect(() => {
+    const show = () => setBusy(false)
+    window.addEventListener('pageshow', show)
+    return () => window.removeEventListener('pageshow', show)
+  }, [])
+
   async function open() {
     setBusy(true)
     setError(null)
