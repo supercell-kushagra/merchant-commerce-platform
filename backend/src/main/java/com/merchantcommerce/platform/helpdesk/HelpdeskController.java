@@ -130,7 +130,7 @@ class HelpdeskController {
 
     @PostMapping("/sample-customers")
     @ResponseStatus(HttpStatus.CREATED)
-    SampleCustomer createSampleCustomer(@RequestBody SampleRequest request) {
+    SampleCustomer createSampleCustomer(@Valid @RequestBody SampleRequest request) {
         requireSamples();
         Set<Kind> kinds = request.kinds() == null || request.kinds().isEmpty()
                 ? SampleOrders.demoKinds() : new LinkedHashSet<>(request.kinds());

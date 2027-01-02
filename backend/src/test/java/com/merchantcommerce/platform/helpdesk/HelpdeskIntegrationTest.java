@@ -260,6 +260,16 @@ class HelpdeskIntegrationTest {
     }
 
     @Test
+    void anUnknownOrMissingKindMakesNoCustomer() throws Exception {
+        String samples = "SELECT count(*) FROM identity_user_account WHERE email LIKE 'sample-%@samples.invalid'";
+        long before = jdbc.sql(samples).query(Long.class).single();
+        for (String kinds : List.of("[null]", "[\"DELIVERED\", null]", "[\"MADE_UP\"]")) {
+            service(post(BASE + "/sample-customers").content("{\"kinds\": " + kinds + "}")).andExpect(status().isBadRequest());
+        }
+        assertThat(jdbc.sql(samples).query(Long.class).single()).isEqualTo(before);
+    }
+
+    @Test
     void anOldOrderIsFoundByItsNumberAlthoughTheListIsShort() throws Exception {
         Sample old = sample("DELIVERED");
         String number = old.orderId().substring(0, 8);
