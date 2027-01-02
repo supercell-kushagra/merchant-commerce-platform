@@ -24,6 +24,7 @@ import com.merchantcommerce.platform.refund.api.RefundSupport.Refund;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import org.springframework.http.HttpStatus;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -83,9 +85,11 @@ class HelpdeskController {
         return handovers.redeem(request.pass());
     }
 
+    /** The latest orders, or with {@code number} the ones that have it, however old. */
     @GetMapping("/customers/{customerId}/orders")
-    List<OrderSummary> orders(@PathVariable UUID customerId) {
-        return orders.ordersOf(customerId);
+    List<OrderSummary> orders(@PathVariable UUID customerId,
+                              @RequestParam(required = false) @Pattern(regexp = "[0-9a-f]{8}") String number) {
+        return number == null ? orders.ordersOf(customerId) : orders.ordersWithNumber(customerId, number);
     }
 
     @GetMapping("/customers/{customerId}/orders/{orderId}")

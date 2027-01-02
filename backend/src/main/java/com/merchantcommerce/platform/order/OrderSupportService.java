@@ -43,6 +43,12 @@ class OrderSupportService implements OrderSupport {
 
     @Override
     @Transactional(readOnly = true)
+    public List<OrderSummary> ordersWithNumber(UUID customerUserId, String number) {
+        return orders.findForCustomer(customerUserId, number);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public OrderDetail orderOf(UUID customerOrderId, UUID customerUserId) {
         OrderSummary summary = orders.summaryOf(customerOrderId, customerUserId);
         List<StorePart> withoutNames = jdbc.sql("""

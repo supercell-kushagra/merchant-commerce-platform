@@ -24,6 +24,9 @@ public interface OrderSupport {
     /** The customer's latest orders, newest first. */
     List<OrderSummary> ordersOf(UUID customerUserId);
 
+    /** All of the customer's orders with this number, however old: the first eight digits of the ID, as customers see it. */
+    List<OrderSummary> ordersWithNumber(UUID customerUserId, String number);
+
     OrderDetail orderOf(UUID customerOrderId, UUID customerUserId);
 
     /**

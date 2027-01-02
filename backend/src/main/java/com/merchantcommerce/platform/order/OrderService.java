@@ -116,6 +116,18 @@ class OrderService implements OrderPlacement {
             .list();
     }
 
+    /** The number is the start of the ID, so two orders of one customer could share it, however unlikely that is. */
+    @Transactional(readOnly = true)
+    List<OrderSummary> findForCustomer(UUID customerUserId, String number) {
+        return jdbc.sql("""
+                SELECT id, status, current_attempt_status, total_paise, created_at, expires_at FROM order_customer_order
+                WHERE customer_user_id = :customer AND left(CAST(id AS text), 8) = :number ORDER BY created_at DESC
+                """)
+            .param("customer", customerUserId).param("number", number)
+            .query((rs, i) -> summary(rs))
+            .list();
+    }
+
     private static OrderSummary summary(ResultSet rs) throws SQLException {
         Timestamp expiresAt = rs.getTimestamp("expires_at");
         return new OrderSummary(rs.getObject("id", UUID.class), rs.getString("status"),

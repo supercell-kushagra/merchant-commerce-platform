@@ -260,6 +260,28 @@ class HelpdeskIntegrationTest {
     }
 
     @Test
+    void anOldOrderIsFoundByItsNumberAlthoughTheListIsShort() throws Exception {
+        Sample old = sample("DELIVERED");
+        String number = old.orderId().substring(0, 8);
+        String list = BASE + "/customers/" + old.customerId() + "/orders";
+        jdbc.sql("""
+                INSERT INTO order_customer_order (id, customer_user_id, status, total_paise, created_at, expires_at, updated_at)
+                SELECT gen_random_uuid(), :customer, 'EXPIRED', 100, now(), now(), now() FROM generate_series(1, 50)
+                """).param("customer", UUID.fromString(old.customerId())).update();
+
+        service(get(list)).andExpect(jsonPath("$", hasSize(50)))
+                .andExpect(jsonPath("$[?(@.id == '" + old.orderId() + "')]", hasSize(0)));
+        service(get(list + "?number=" + number)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].id").value(old.orderId()));
+        // Only among this customer's own orders, and only with a whole number.
+        service(get(BASE + "/customers/" + sample("DELIVERED").customerId() + "/orders?number=" + number))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+        for (String wrong : List.of("", number.substring(1), number + "0", "%25%25%25%25%25%25%25%25")) {
+            service(get(java.net.URI.create(list + "?number=" + wrong))).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
     void anotherCustomersOrderLooksLikeOneThatDoesNotExist() throws Exception {
         Sample mine = sample("WAITING_FOR_STORE");
         Sample other = sample("ACCEPTED_AND_SHIPPED");
