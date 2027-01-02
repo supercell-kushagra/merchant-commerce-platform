@@ -58,7 +58,7 @@ class RefundObligationService implements RefundObligations {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean openForMerchantOrder(MerchantOrderTrigger trigger, UUID merchantOrderId, UUID customerOrderId,
-                                        UUID fundingAttemptId, long amountPaise, long fundingCapturePaise) {
+                                        UUID fundingAttemptId, long amountPaise, long fundingCapturePaise, boolean sample) {
         if (amountPaise > fundingCapturePaise) {
             throw new IllegalArgumentException("A merchant order's allocation cannot exceed what its payment captured");
         }
@@ -67,13 +67,13 @@ class RefundObligationService implements RefundObligations {
         UUID obligationId = UUID.randomUUID();
         boolean created = jdbc.sql("""
                 INSERT INTO refund_obligation (id, trigger_type, trigger_id, payment_attempt_id, customer_order_id,
-                                               merchant_order_id, amount_paise, status, created_at, next_attempt_at)
-                VALUES (:id, :trigger, :mo, :attempt, :order, :mo, :amount, 'OUTSTANDING', :now, :now)
+                                               merchant_order_id, amount_paise, status, created_at, next_attempt_at, sample)
+                VALUES (:id, :trigger, :mo, :attempt, :order, :mo, :amount, 'OUTSTANDING', :now, :now, :sample)
                 ON CONFLICT DO NOTHING
                 """)
             .param("id", obligationId).param("trigger", trigger.name()).param("mo", merchantOrderId)
             .param("attempt", fundingAttemptId).param("order", customerOrderId).param("amount", amountPaise)
-            .param("now", Timestamp.from(clock.instant()))
+            .param("now", Timestamp.from(clock.instant())).param("sample", sample)
             .update() == 1;
         if (created) {
             opened(obligationId, trigger.name(), customerOrderId, merchantOrderId, amountPaise);

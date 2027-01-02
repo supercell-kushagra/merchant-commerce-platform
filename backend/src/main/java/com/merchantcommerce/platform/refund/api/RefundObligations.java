@@ -27,10 +27,12 @@ public interface RefundObligations {
      *
      * @param amountPaise         the merchant order's allocation (its subtotal)
      * @param fundingCapturePaise what the funding attempt captured: the limit across all its refunds
+     * @param sample              the order was prepared for the support demo: administrators' lists and figures
+     *                            leave its refund out
      * @return true if this call created the obligation
      */
     boolean openForMerchantOrder(MerchantOrderTrigger trigger, UUID merchantOrderId, UUID customerOrderId,
-                                 UUID fundingAttemptId, long amountPaise, long fundingCapturePaise);
+                                 UUID fundingAttemptId, long amountPaise, long fundingCapturePaise, boolean sample);
 
     /**
      * Refund progress for the customer's view of an order. Deliberately coarse: PENDING until the

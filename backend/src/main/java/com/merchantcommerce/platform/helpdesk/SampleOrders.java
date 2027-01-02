@@ -183,6 +183,7 @@ class SampleOrders {
                     .toList();
             long total = placement.placePendingPayment(orderId, customerId, lines, now.minus(age), now.plus(Duration.ofMinutes(15)))
                     .totalPaise();
+            orders.markAsSample(orderId);
             stock.assignToAttempt(orderId, attemptId);
             payments.open(attemptId, orderId, customerId, total, card.substring(12));
             orderPayments.attemptStarted(orderId, attemptId);

@@ -1,6 +1,6 @@
 package com.merchantcommerce.platform.refund.api;
 
-/** Read-only refund figures for the admin dashboard. */
+/** Read-only refund figures for the admin dashboard, without the support demo's prepared orders. */
 public interface RefundMonitoring {
 
     /**

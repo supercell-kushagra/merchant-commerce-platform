@@ -11,7 +11,7 @@ public interface OrderStatistics {
     /**
      * Paid orders per calendar day in {@code zone}, oldest first, ending today, with days that had no
      * paid orders included as zero. A paid order counts on the day it was funded (its payment captured);
-     * its value is what the customer paid, before any refund.
+     * its value is what the customer paid, before any refund. The support demo's prepared orders don't count.
      */
     Overview overview(ZoneId zone, int days);
 

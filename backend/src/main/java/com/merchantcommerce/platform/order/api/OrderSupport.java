@@ -32,6 +32,12 @@ public interface OrderSupport {
      */
     void cancel(UUID merchantOrderId, UUID customerUserId, UUID actorUserId);
 
+    /**
+     * Marks an order as prepared for the demo. It behaves like any other, but administrators' lists and
+     * figures leave it and its refunds out. Runs inside the transaction that places the order.
+     */
+    void markAsSample(UUID customerOrderId);
+
     enum StoreAction { ACCEPT, REJECT, SHIP, DELIVER }
 
     /** Plays the store's part for prepared sample orders. The caller makes sure it is a sample store. */

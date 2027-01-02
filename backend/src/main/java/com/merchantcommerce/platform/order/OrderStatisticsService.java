@@ -38,7 +38,7 @@ class OrderStatisticsService implements OrderStatistics {
         jdbc.sql("""
                 SELECT (funded_at AT TIME ZONE :zone)::date AS day, count(*) AS orders, sum(total_paise) AS value
                 FROM order_customer_order
-                WHERE funded_at >= :from
+                WHERE funded_at >= :from AND NOT sample
                 GROUP BY 1
                 """)
             .param("zone", zone.getId())
@@ -51,16 +51,20 @@ class OrderStatisticsService implements OrderStatistics {
             long[] totals = byDay.getOrDefault(day, new long[2]);
             daily.add(new DailyTotal(day, totals[0], totals[1]));
         }
-        return new Overview(daily, countByStatus("order_customer_order"), countByStatus("order_merchant_order"));
+        return new Overview(daily,
+                countByStatus("SELECT status, count(*) AS n FROM order_customer_order WHERE NOT sample GROUP BY status"),
+                countByStatus("""
+                        SELECT m.status, count(*) AS n
+                        FROM order_merchant_order m JOIN order_customer_order c ON c.id = m.customer_order_id
+                        WHERE NOT c.sample GROUP BY m.status
+                        """));
     }
 
-    private Map<String, Long> countByStatus(String table) {
+    private Map<String, Long> countByStatus(String query) {
         Map<String, Long> counts = new TreeMap<>();
-        // The table name is one of two constants above, never input.
-        jdbc.sql("SELECT status, count(*) AS n FROM " + table + " GROUP BY status")
-            .query(rs -> {
-                counts.put(rs.getString("status"), rs.getLong("n"));
-            });
+        jdbc.sql(query).query(rs -> {
+            counts.put(rs.getString("status"), rs.getLong("n"));
+        });
         return counts;
     }
 }

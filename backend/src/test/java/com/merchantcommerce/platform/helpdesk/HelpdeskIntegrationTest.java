@@ -227,6 +227,38 @@ class HelpdeskIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    /** A hundred demos would otherwise push a real failed refund out of the administrators' list. */
+    @Test
+    void preparedOrdersDoNotShowUpAsBusiness() throws Exception {
+        Cookie admin = api.admin();
+        String before = body(mvc.perform(get("/api/admin/dashboard").cookie(admin)));
+        String json = body(service(post(BASE + "/sample-customers").content("{}")).andExpect(status().isCreated()));
+        Sample failed = new Sample(JsonPath.read(json, "$.customerId"), JsonPath.read(json, "$.orders.REFUND_FAILED"));
+        Sample accepted = new Sample(failed.customerId(), JsonPath.read(json, "$.orders.ACCEPTED_AND_SHIPPED"));
+        String failedRefund = JsonPath.read(order(failed), "$.refunds[0].id");
+        String acceptedPart = partWithStatus(order(accepted), "ACCEPTED");
+
+        String after = body(mvc.perform(get("/api/admin/dashboard").cookie(admin)));
+        for (String figures : List.of("$.daily", "$.customerOrders", "$.merchantOrders", "$.refunds", "$.payments")) {
+            assertThat(JsonPath.<Object>read(after, figures)).as(figures).isEqualTo(JsonPath.<Object>read(before, figures));
+        }
+        mvc.perform(get("/api/admin/refunds").cookie(admin))
+                .andExpect(jsonPath("$[?(@.id == '" + failedRefund + "')]", hasSize(0)));
+        mvc.perform(get("/api/admin/merchant-orders?status=ACCEPTED").cookie(admin))
+                .andExpect(jsonPath("$[?(@.id == '" + acceptedPart + "')]", hasSize(0)));
+        // Somebody who has the ID still finds it.
+        mvc.perform(get("/api/admin/refunds/" + failedRefund).cookie(admin)).andExpect(status().isOk());
+
+        // The refund of a part that is cancelled later isn't business either.
+        String cancelled = body(service(post(accepted.orderPath() + "/parts/" + acceptedPart + "/cancellation")
+                .content(approval(UUID.randomUUID()))).andExpect(status().isOk()));
+        String laterRefund = JsonPath.read(cancelled, "$.refunds[0].id");
+        for (String state : List.of("OUTSTANDING", "REFUNDED")) {
+            mvc.perform(get("/api/admin/refunds?status=" + state).cookie(admin))
+                    .andExpect(jsonPath("$[?(@.id == '" + laterRefund + "')]", hasSize(0)));
+        }
+    }
+
     @Test
     void anotherCustomersOrderLooksLikeOneThatDoesNotExist() throws Exception {
         Sample mine = sample("WAITING_FOR_STORE");

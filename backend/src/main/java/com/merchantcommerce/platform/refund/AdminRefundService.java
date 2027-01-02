@@ -39,6 +39,9 @@ class AdminRefundService implements RefundMonitoring {
         this.jdbc = jdbc;
     }
 
+    /** The support demo prepares a failed refund for every visitor. In these lists, they would hide the real ones. */
+    private static final String NOT_A_SAMPLE = "NOT o.sample";
+
     /** Outstanding obligations that have failed, are escalated or have an UNKNOWN attempt. */
     private static final String NEEDS_ATTENTION = """
             o.status = 'OUTSTANDING' AND (o.escalated_at IS NOT NULL OR o.failed_attempts > 0
@@ -47,7 +50,7 @@ class AdminRefundService implements RefundMonitoring {
 
     @Transactional(readOnly = true)
     List<ObligationView> needingAttention() {
-        return list(NEEDS_ATTENTION, Map.of());
+        return list(NOT_A_SAMPLE + " AND " + NEEDS_ATTENTION, Map.of());
     }
 
     @Override
@@ -57,15 +60,15 @@ class AdminRefundService implements RefundMonitoring {
                 SELECT count(*) FILTER (WHERE o.status = 'OUTSTANDING') AS outstanding,
                        count(*) FILTER (WHERE %s) AS attention,
                        COALESCE(sum(o.amount_paise) FILTER (WHERE o.status = 'REFUNDED'), 0) AS refunded
-                FROM refund_obligation o
-                """.formatted(NEEDS_ATTENTION))
+                FROM refund_obligation o WHERE %s
+                """.formatted(NEEDS_ATTENTION, NOT_A_SAMPLE))
             .query((rs, i) -> new RefundHealth(rs.getLong("outstanding"), rs.getLong("attention"), rs.getLong("refunded")))
             .single();
     }
 
     @Transactional(readOnly = true)
     List<ObligationView> byStatus(String status) {
-        return list("o.status = :status", Map.of("status", status));
+        return list(NOT_A_SAMPLE + " AND o.status = :status", Map.of("status", status));
     }
 
     @Transactional(readOnly = true)

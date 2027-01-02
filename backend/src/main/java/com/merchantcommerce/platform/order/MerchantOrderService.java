@@ -44,7 +44,7 @@ class MerchantOrderService {
     }
 
     private record Locked(UUID id, UUID customerOrderId, UUID merchantId, String status, long subtotalPaise,
-                          Instant decisionDeadline, UUID fundingAttemptId, long fundingCapturePaise) {
+                          Instant decisionDeadline, UUID fundingAttemptId, long fundingCapturePaise, boolean sample) {
     }
 
     private final JdbcClient jdbc;
@@ -217,7 +217,7 @@ class MerchantOrderService {
             .update();
         stock.returnStock(mo.id(), quantities(mo.id()), actorUserId, stockReason + " " + mo.id());
         refunds.openForMerchantOrder(trigger, mo.id(), mo.customerOrderId(), mo.fundingAttemptId(), mo.subtotalPaise(),
-                mo.fundingCapturePaise());
+                mo.fundingCapturePaise(), mo.sample());
     }
 
     private String refreshCustomerOrderStatus(UUID customerOrderId, Instant now) {
@@ -242,13 +242,14 @@ class MerchantOrderService {
             return Optional.empty();
         }
         // The funding attempt captured exactly the order total (PaymentStartService charges total_paise).
-        record Funding(UUID attemptId, long capturedPaise) {
+        record Funding(UUID attemptId, long capturedPaise, boolean sample) {
         }
-        Optional<Funding> funding = jdbc.sql("SELECT funding_attempt_id, total_paise FROM order_customer_order WHERE id = :id FOR UPDATE")
+        Optional<Funding> funding = jdbc.sql("SELECT funding_attempt_id, total_paise, sample FROM order_customer_order WHERE id = :id FOR UPDATE")
                 .param("id", customerOrderId.get())
                 .query((rs, i) -> {
                     UUID attemptId = rs.getObject("funding_attempt_id", UUID.class);
-                    return Optional.ofNullable(attemptId == null ? null : new Funding(attemptId, rs.getLong("total_paise")));
+                    return Optional.ofNullable(attemptId == null ? null
+                            : new Funding(attemptId, rs.getLong("total_paise"), rs.getBoolean("sample")));
                 })
                 .single();
         if (funding.isEmpty()) {
@@ -262,7 +263,7 @@ class MerchantOrderService {
             .query((rs, i) -> new Locked(rs.getObject("id", UUID.class), rs.getObject("customer_order_id", UUID.class),
                     rs.getObject("merchant_id", UUID.class), rs.getString("status"), rs.getLong("subtotal_paise"),
                     rs.getTimestamp("decision_deadline").toInstant(), funding.get().attemptId(),
-                    funding.get().capturedPaise()))
+                    funding.get().capturedPaise(), funding.get().sample()))
             .optional();
     }
 
@@ -294,10 +295,10 @@ class MerchantOrderService {
         return list("m.merchant_id = :filter", merchantId);
     }
 
-    /** Admin: accepted orders are the ones that can still be cancelled. */
+    /** Admin: accepted orders are the ones that can still be cancelled. Without the support demo's prepared orders. */
     @Transactional(readOnly = true)
     List<MerchantOrderView> listByStatus(String status) {
-        return list("m.status = :filter", status);
+        return list("m.status = :filter AND NOT (SELECT c.sample FROM order_customer_order c WHERE c.id = m.customer_order_id)", status);
     }
 
     @Transactional(readOnly = true)

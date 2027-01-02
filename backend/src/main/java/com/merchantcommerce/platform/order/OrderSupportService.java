@@ -16,6 +16,7 @@ import com.merchantcommerce.platform.order.api.OrderSupport;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Reads for the helpdesk, and its one change. The rules stay in {@link MerchantOrderService}. */
@@ -73,6 +74,12 @@ class OrderSupportService implements OrderSupport {
             throw new NotFoundException("Order not found");
         }
         merchantOrders.adminCancel(merchantOrderId, actorUserId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markAsSample(UUID customerOrderId) {
+        jdbc.sql("UPDATE order_customer_order SET sample = TRUE WHERE id = :id").param("id", customerOrderId).update();
     }
 
     @Override
